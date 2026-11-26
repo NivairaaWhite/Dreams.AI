@@ -43,7 +43,10 @@ fn st(v: &Value) -> Status {
 }
 
 fn registry() -> (ToolRegistry, std::path::PathBuf, Arc<ToolContext>) {
-    let d = std::env::temp_dir().join(format!("dreams_agent_golden_{}", std::process::id()));
+    // unique folder per call: tests run in parallel and each one deletes its folder when done
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("dreams_agent_golden_{}_{}", std::process::id(), n));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::new(&d.join("mem")));
     let ctx = Arc::new(ToolContext::new(&d.join("root"), mem, Policy::default(), &[]).unwrap());
