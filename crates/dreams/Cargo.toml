@@ -1,0 +1,19 @@
+[package]
+name = "dreams"
+description = "The dreams command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "dreams"
+path = "src/main.rs"
+
+[dependencies]
+dreams-core = { path = "../dreams-core" }
+dreams-agent = { path = "../dreams-agent" }
+dreams-chat = { path = "../dreams-chat" }
+anyhow.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+ctrlc.workspace = true

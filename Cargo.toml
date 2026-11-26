@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/dreams-core", "crates/dreams-agent", "crates/dreams-chat", "crates/dreams"]
+
+[workspace.package]
+version = "7.0.0"
+edition = "2021"
+rust-version = "1.77"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+# preserve_order: tool schemas are ordered (the canonical tool-call format lists keys in schema order)
+serde_json = { version = "1", features = ["preserve_order"] }
+rayon = "1"
+regex = "1"
+sha2 = "0.10"
+tiny_http = "0.12"
+clap = { version = "4", features = ["derive", "env"] }
+ctrlc = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+opt-level = 2   # the numeric tests train and differentiate small models; unoptimised f32 loops are painfully slow

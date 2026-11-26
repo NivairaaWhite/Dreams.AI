@@ -1,0 +1,13 @@
+[package]
+name = "dreams-chat"
+description = "Dreams chat workspace: dataset ingestion, trainer with resume + promotion gate, hot-reloading engine, OpenAI-compatible HTTP server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dreams-core = { path = "../dreams-core" }
+dreams-agent = { path = "../dreams-agent" }
+anyhow.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true
