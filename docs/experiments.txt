@@ -1,0 +1,40 @@
+1) Distortion of the MSE stage on random unit vectors, D = E||x - x_hat||^2   (paper: 0.36, 0.117, 0.030, 0.009)
+   d     b=1      b=2      b=3      b=4
+   64    0.3610   0.1157   0.0335   0.0092
+   128   0.3620   0.1170   0.0341   0.0094
+
+2) Inner-product estimates, d=64, 2500 pairs with true <q,k> spread over 0.2..1.0   (slope 1 = unbiased)
+   bits   prod: slope / rms error      mse: slope / rms error
+   2      0.994 / 0.0874            0.889 / 0.0850
+   3      0.997 / 0.0516            0.969 / 0.0340
+   4      1.001 / 0.0279            0.992 / 0.0158
+
+3) Attention output vs exact: mean cosine over 40 queries, 512 tokens, d=64. Bytes include every norm.
+
+   A. random queries (harsh: softmax is sharp and arbitrary)
+   config                     cosine    bytes/token/head   vs f32
+   f32 (baseline)             1.00000   512                1.0x
+   int8 per token, K+V        0.99981   132                3.9x
+   int4 per token, K+V        0.93305   68                 7.5x
+   turboquant K6 V4 mse       0.99323   88                 5.8x
+   turboquant K4 V4 mse       0.96862   72                 7.1x
+   turboquant K4 V4 prod      0.91708   76                 6.7x
+   turboquant K3 V3 mse       0.88685   56                 9.1x
+   turboquant K3 V3 prod      0.75386   60                 8.5x
+   turboquant K2 V2 mse       0.75307   40                 12.8x
+   values only, 4 bit         0.99581   292                1.8x
+   values only, 3 bit         0.98394   284                1.8x
+
+   B. peaked attention (queries resemble a few cached keys)
+   config                     cosine    bytes/token/head   vs f32
+   f32 (baseline)             1.00000   512                1.0x
+   int8 per token, K+V        0.99993   132                3.9x
+   int4 per token, K+V        0.98499   68                 7.5x
+   turboquant K6 V4 mse       0.99435   88                 5.8x
+   turboquant K4 V4 mse       0.98729   72                 7.1x
+   turboquant K4 V4 prod      0.96254   76                 6.7x
+   turboquant K3 V3 mse       0.95854   56                 9.1x
+   turboquant K3 V3 prod      0.89972   60                 8.5x
+   turboquant K2 V2 mse       0.90103   40                 12.8x
+   values only, 4 bit         0.99469   292                1.8x
+   values only, 3 bit         0.98221   284                1.8x

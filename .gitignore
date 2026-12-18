@@ -1,0 +1,17 @@
+/target
+**/*.rs.bk
+Cargo.lock.bak
+/dreams_workspace
+/cactus/
+__pycache__/
+
+# studio
+studio/node_modules/
+studio/dist/
+# python
+*.pyc
+.pytest_cache/
+*.egg-info/
+# workspaces
+/my_workspace/
+/dreams_workspace/

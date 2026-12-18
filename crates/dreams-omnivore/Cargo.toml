@@ -1,0 +1,17 @@
+[package]
+name = "dreams-omnivore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dreams-core = { path = "../dreams-core" }
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+zip.workspace = true
+bytes.workspace = true
+parquet.workspace = true

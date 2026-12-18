@@ -1,0 +1,17 @@
+[package]
+name = "dreams-agent"
+description = "Dreams agent layer: typed tools, deny-by-default permissions, grammar-constrained decoding, BM25 memory, hard budgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dreams-core = { path = "../dreams-core" }
+dreams-cactus = { path = "../dreams-cactus" }
+dreams-omnivore = { path = "../dreams-omnivore" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+sha2.workspace = true
+ureq.workspace = true

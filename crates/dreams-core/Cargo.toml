@@ -1,0 +1,18 @@
+[package]
+name = "dreams-core"
+description = "Dreams numeric engine: transformer forward/backward, AdamW, BPE tokenizer, KV-cache decoding, TurboQuant, weight surgery, and npz checkpoints"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+gpu = ["turboquant/gpu"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+sha2.workspace = true
+turboquant.workspace = true
