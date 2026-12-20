@@ -26,13 +26,22 @@ pub struct Npy {
 
 impl Npy {
     pub fn f32(shape: Vec<usize>, v: Vec<f32>) -> Npy {
-        Npy { shape, data: NpyData::F32(v) }
+        Npy {
+            shape,
+            data: NpyData::F32(v),
+        }
     }
     pub fn i64(shape: Vec<usize>, v: Vec<i64>) -> Npy {
-        Npy { shape, data: NpyData::I64(v) }
+        Npy {
+            shape,
+            data: NpyData::I64(v),
+        }
     }
     pub fn u8(v: Vec<u8>) -> Npy {
-        Npy { shape: vec![v.len()], data: NpyData::U8(v) }
+        Npy {
+            shape: vec![v.len()],
+            data: NpyData::U8(v),
+        }
     }
     pub fn len(&self) -> usize {
         match &self.data {
@@ -85,9 +94,19 @@ pub fn encode_npy(a: &Npy) -> Vec<u8> {
     let shape = match a.shape.len() {
         0 => "()".to_string(),
         1 => format!("({},)", a.shape[0]),
-        _ => format!("({})", a.shape.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ")),
+        _ => format!(
+            "({})",
+            a.shape
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
-    let mut header = format!("{{'descr': '{}', 'fortran_order': False, 'shape': {}, }}", descr, shape);
+    let mut header = format!(
+        "{{'descr': '{}', 'fortran_order': False, 'shape': {}, }}",
+        descr, shape
+    );
     let unpadded = 10 + header.len() + 1;
     let pad = (64 - unpadded % 64) % 64;
     header.push_str(&" ".repeat(pad));
@@ -110,9 +129,12 @@ pub fn parse_npy(bytes: &[u8]) -> Result<Npy> {
         2 | 3 => (u32at(bytes, 8)? as usize, 12usize),
         v => bail!("unsupported .npy version {v}"),
     };
-    let hbytes = bytes.get(start..start + hlen).ok_or_else(|| anyhow!("truncated .npy header"))?;
+    let hbytes = bytes
+        .get(start..start + hlen)
+        .ok_or_else(|| anyhow!("truncated .npy header"))?;
     let header = std::str::from_utf8(hbytes).context("npy header is not UTF-8")?;
-    let descr = quoted_after(header, "'descr'").ok_or_else(|| anyhow!("npy header has no descr"))?;
+    let descr =
+        quoted_after(header, "'descr'").ok_or_else(|| anyhow!("npy header has no descr"))?;
     if header.replace(' ', "").contains("'fortran_order':True") {
         bail!("Fortran-ordered arrays are not supported (save them with np.ascontiguousarray)");
     }
@@ -131,12 +153,30 @@ pub fn parse_npy(bytes: &[u8]) -> Result<Npy> {
         "u1" | "b1" => (1, 4),
         other => bail!("unsupported dtype '{other}' (supported: f4 f8 i8 i4 u1)"),
     };
-    let raw = body.get(..count * size).ok_or_else(|| anyhow!("npy data is shorter than its shape says"))?;
+    let raw = body
+        .get(..count * size)
+        .ok_or_else(|| anyhow!("npy data is shorter than its shape says"))?;
     let data = match kind {
-        0 => NpyData::F32(raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
-        1 => NpyData::F64(raw.chunks_exact(8).map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
-        2 => NpyData::I64(raw.chunks_exact(8).map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect()),
-        3 => NpyData::I32(raw.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
+        0 => NpyData::F32(
+            raw.chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        ),
+        1 => NpyData::F64(
+            raw.chunks_exact(8)
+                .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .collect(),
+        ),
+        2 => NpyData::I64(
+            raw.chunks_exact(8)
+                .map(|c| i64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                .collect(),
+        ),
+        3 => NpyData::I32(
+            raw.chunks_exact(4)
+                .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        ),
         _ => NpyData::U8(raw.to_vec()),
     };
     Ok(Npy { shape, data })
@@ -152,7 +192,9 @@ fn quoted_after(header: &str, key: &str) -> Option<String> {
 }
 
 fn parse_shape(header: &str) -> Result<Vec<usize>> {
-    let i = header.find("'shape'").ok_or_else(|| anyhow!("npy header has no shape"))?;
+    let i = header
+        .find("'shape'")
+        .ok_or_else(|| anyhow!("npy header has no shape"))?;
     let rest = &header[i..];
     let open = rest.find('(').ok_or_else(|| anyhow!("bad shape"))?;
     let close = rest[open..].find(')').ok_or_else(|| anyhow!("bad shape"))? + open;
@@ -160,7 +202,10 @@ fn parse_shape(header: &str) -> Result<Vec<usize>> {
     for part in rest[open + 1..close].split(',') {
         let p = part.trim();
         if !p.is_empty() {
-            out.push(p.parse::<usize>().with_context(|| format!("bad shape entry '{p}'"))?);
+            out.push(
+                p.parse::<usize>()
+                    .with_context(|| format!("bad shape entry '{p}'"))?,
+            );
         }
     }
     Ok(out)
@@ -175,7 +220,11 @@ fn crc32(data: &[u8]) -> u32 {
         for i in 0..256u32 {
             let mut c = i;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             t[i as usize] = c;
         }
@@ -198,7 +247,9 @@ fn u32at(b: &[u8], o: usize) -> Result<u32> {
 }
 fn u64at(b: &[u8], o: usize) -> Result<u64> {
     let s = b.get(o..o + 8).ok_or_else(|| anyhow!("truncated zip"))?;
-    Ok(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+    Ok(u64::from_le_bytes([
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+    ]))
 }
 
 /// Serialise arrays (in the order given) as an uncompressed zip, the layout `numpy.savez` produces.
@@ -292,11 +343,15 @@ pub fn decode_npz(buf: &[u8]) -> Result<Vec<(String, Npy)>> {
         let elen = u16at(buf, p + 30)? as usize;
         let clen = u16at(buf, p + 32)? as usize;
         let mut lho = u32at(buf, p + 42)? as u64;
-        let name_bytes = buf.get(p + 46..p + 46 + nlen).ok_or_else(|| anyhow!("truncated zip"))?;
+        let name_bytes = buf
+            .get(p + 46..p + 46 + nlen)
+            .ok_or_else(|| anyhow!("truncated zip"))?;
         let name = String::from_utf8_lossy(name_bytes).into_owned();
         if csize == 0xFFFF_FFFF || usize_ == 0xFFFF_FFFF || lho == 0xFFFF_FFFF {
             // zip64 extra field (id 0x0001): the 64-bit values appear in this order, only for fields that overflowed
-            let extra = buf.get(p + 46 + nlen..p + 46 + nlen + elen).ok_or_else(|| anyhow!("truncated zip"))?;
+            let extra = buf
+                .get(p + 46 + nlen..p + 46 + nlen + elen)
+                .ok_or_else(|| anyhow!("truncated zip"))?;
             let mut q = 0usize;
             while q + 4 <= extra.len() {
                 let id = u16at(extra, q)?;
@@ -320,7 +375,9 @@ pub fn decode_npz(buf: &[u8]) -> Result<Vec<(String, Npy)>> {
             }
         }
         p += 46 + nlen + elen + clen;
-        let Some(key) = name.strip_suffix(".npy") else { continue };
+        let Some(key) = name.strip_suffix(".npy") else {
+            continue;
+        };
         if method != 0 {
             bail!("'{name}' is compressed: re-save the archive with numpy.savez (not savez_compressed)");
         }
@@ -331,9 +388,14 @@ pub fn decode_npz(buf: &[u8]) -> Result<Vec<(String, Npy)>> {
         let lname = u16at(buf, l + 26)? as usize;
         let lextra = u16at(buf, l + 28)? as usize;
         let start = l + 30 + lname + lextra;
-        let data = buf.get(start..start + csize as usize).ok_or_else(|| anyhow!("truncated data for '{name}'"))?;
+        let data = buf
+            .get(start..start + csize as usize)
+            .ok_or_else(|| anyhow!("truncated data for '{name}'"))?;
         let _ = usize_;
-        out.push((key.to_string(), parse_npy(data).with_context(|| format!("reading '{name}'"))?));
+        out.push((
+            key.to_string(),
+            parse_npy(data).with_context(|| format!("reading '{name}'"))?,
+        ));
     }
     Ok(out)
 }
@@ -363,11 +425,20 @@ mod tests {
     #[test]
     fn round_trip_all_dtypes_and_shapes() {
         let arrays = vec![
-            ("p.w".to_string(), Npy::f32(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.5])),
+            (
+                "p.w".to_string(),
+                Npy::f32(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.5]),
+            ),
             ("p.b".to_string(), Npy::f32(vec![3], vec![0.1, 0.2, 0.3])),
             ("opt.t".to_string(), Npy::i64(vec![1], vec![42])),
             ("__meta__".to_string(), Npy::u8(b"{\"a\":1}".to_vec())),
-            ("scalar".to_string(), Npy { shape: vec![], data: NpyData::F64(vec![2.5]) }),
+            (
+                "scalar".to_string(),
+                Npy {
+                    shape: vec![],
+                    data: NpyData::F64(vec![2.5]),
+                },
+            ),
         ];
         let back = decode_npz(&encode_npz(&arrays)).unwrap();
         assert_eq!(back, arrays);
@@ -384,7 +455,8 @@ mod tests {
     /// Reads a checkpoint written by the real numpy (the golden fixture generated from the Python implementation).
     #[test]
     fn reads_a_numpy_written_checkpoint() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/model_tiny.npz");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/model_tiny.npz");
         let m = load_npz_map(&path).unwrap();
         assert!(m.contains_key("p.tok_emb"));
         assert_eq!(m["p.tok_emb"].shape, vec![40, 16]);

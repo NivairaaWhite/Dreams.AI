@@ -18,14 +18,25 @@ pub struct Genome {
 
 impl Default for Genome {
     fn default() -> Self {
-        Self { lr: 0.003, batch_tokens: 4096, weight_decay: 0.01, grad_clip: 1.0, sigma: 0.15, score: f64::INFINITY }
+        Self {
+            lr: 0.003,
+            batch_tokens: 4096,
+            weight_decay: 0.01,
+            grad_clip: 1.0,
+            sigma: 0.15,
+            score: f64::INFINITY,
+        }
     }
 }
 
 pub fn select_parent<'a>(pool: &'a [Genome], rng: &mut Rng) -> &'a Genome {
     let best = pool
         .iter()
-        .min_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(std::cmp::Ordering::Equal))
+        .min_by(|a, b| {
+            a.score
+                .partial_cmp(&b.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .unwrap();
     if rng.f64() < 0.7 || pool.len() == 1 {
         best
@@ -69,7 +80,13 @@ pub fn stats_gate(baseline: &[f64], candidate: &[f64]) -> (bool, f64) {
     let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
     let var = diffs.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / diffs.len().max(1) as f64;
     let se = (var / diffs.len() as f64).sqrt();
-    let z = if se > 1e-12 { mean / se } else if mean > 0.0 { 10.0 } else { 0.0 };
+    let z = if se > 1e-12 {
+        mean / se
+    } else if mean > 0.0 {
+        10.0
+    } else {
+        0.0
+    };
     (mean > 0.0 && z >= 1.5, mean)
 }
 
@@ -79,7 +96,9 @@ pub struct HistoryStore {
 
 impl HistoryStore {
     pub fn new(workspace: &Path) -> Self {
-        Self { dir: workspace.join("state").join("history") }
+        Self {
+            dir: workspace.join("state").join("history"),
+        }
     }
 
     pub fn record(&self, tag: &str, payload: &serde_json::Value) -> anyhow::Result<String> {

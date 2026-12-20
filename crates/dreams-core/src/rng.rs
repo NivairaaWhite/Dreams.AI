@@ -22,13 +22,21 @@ fn splitmix(z: &mut u64) -> u64 {
 impl Rng {
     pub fn new(seed: u64) -> Self {
         let mut z = seed;
-        let s = [splitmix(&mut z), splitmix(&mut z), splitmix(&mut z), splitmix(&mut z)];
+        let s = [
+            splitmix(&mut z),
+            splitmix(&mut z),
+            splitmix(&mut z),
+            splitmix(&mut z),
+        ];
         Rng { s, spare: None }
     }
 
     /// Fresh randomness: clock, process id and a global counter.
     pub fn from_entropy() -> Self {
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+        let t = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
         let c = COUNTER.fetch_add(0x1234_5678_9ABC_DEF1, Ordering::Relaxed);
         Rng::new(t ^ c ^ ((std::process::id() as u64) << 32))
     }

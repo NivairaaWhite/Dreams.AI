@@ -18,7 +18,16 @@ use std::path::{Path, PathBuf};
 /// Default storage limit requested for D:\Isolation (5 GiB).
 pub const DEFAULT_MAX_STORAGE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
-pub const MODALITIES: [&str; 8] = ["conversations", "code", "text", "images", "audio", "video", "3d", "other"];
+pub const MODALITIES: [&str; 8] = [
+    "conversations",
+    "code",
+    "text",
+    "images",
+    "audio",
+    "video",
+    "3d",
+    "other",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct DigestReport {
@@ -90,7 +99,10 @@ fn collect_inputs(input: &Path, out: &mut Vec<PathBuf>) {
 fn load_seen_hashes(library_path: &Path) -> HashSet<String> {
     if let Ok(v) = fsx::read_json(library_path) {
         if let Some(arr) = v["hashes"].as_array() {
-            return arr.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            return arr
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect();
         }
     }
     HashSet::new()
@@ -104,14 +116,65 @@ fn save_seen_hashes(library_path: &Path, hashes: &HashSet<String>) -> Result<()>
 
 fn is_code_label(label: &str) -> bool {
     let base = label.rsplit("::").next().unwrap_or(label);
-    let low = base.rsplit('/').next().unwrap_or(base).rsplit('\\').next().unwrap_or(base).to_ascii_lowercase();
-    if matches!(low.as_str(), "makefile" | "cmakelists.txt" | "dockerfile" | "cargo.toml" | "cargo.lock") {
+    let low = base
+        .rsplit('/')
+        .next()
+        .unwrap_or(base)
+        .rsplit('\\')
+        .next()
+        .unwrap_or(base)
+        .to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "makefile" | "cmakelists.txt" | "dockerfile" | "cargo.toml" | "cargo.lock"
+    ) {
         return true;
     }
     let ext = low.rsplit('.').next().unwrap_or("");
     matches!(
         ext,
-        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "mjs" | "cjs" | "c" | "h" | "cc" | "cpp" | "hpp" | "java" | "go" | "sh" | "bash" | "ps1" | "bat" | "cmd" | "sql" | "css" | "scss" | "html" | "htm" | "toml" | "yaml" | "yml" | "xml" | "ini" | "cfg" | "conf" | "cmake" | "gradle" | "r" | "rb" | "php" | "swift" | "kt" | "scala" | "lua" | "zig" | "nim"
+        "rs" | "py"
+            | "js"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "mjs"
+            | "cjs"
+            | "c"
+            | "h"
+            | "cc"
+            | "cpp"
+            | "hpp"
+            | "java"
+            | "go"
+            | "sh"
+            | "bash"
+            | "ps1"
+            | "bat"
+            | "cmd"
+            | "sql"
+            | "css"
+            | "scss"
+            | "html"
+            | "htm"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "xml"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "cmake"
+            | "gradle"
+            | "r"
+            | "rb"
+            | "php"
+            | "swift"
+            | "kt"
+            | "scala"
+            | "lua"
+            | "zig"
+            | "nim"
     )
 }
 
@@ -123,7 +186,11 @@ fn str_val(v: &Value) -> Option<String> {
 }
 
 fn alternating_dialogue(lines: &[String], system: Option<&str>) -> Option<Value> {
-    let clean: Vec<&str> = lines.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    let clean: Vec<&str> = lines
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
     if clean.len() < 2 {
         return None;
     }
@@ -140,28 +207,53 @@ fn alternating_dialogue(lines: &[String], system: Option<&str>) -> Option<Value>
 
 /// Normalize ANY dialogue / instruction / Q&A shape into clean `{"messages":[...]}` or `{"text":...}`.
 fn normalize_trainable_record(v: &Value) -> Option<Value> {
-    let system = v.get("system").or_else(|| v.get("system_prompt")).and_then(str_val);
-    if let Some(arr) = v.get("messages").or_else(|| v.get("conversations")).or_else(|| v.get("conversation")).or_else(|| v.get("dialog")).and_then(|x| x.as_array()) {
+    let system = v
+        .get("system")
+        .or_else(|| v.get("system_prompt"))
+        .and_then(str_val);
+    if let Some(arr) = v
+        .get("messages")
+        .or_else(|| v.get("conversations"))
+        .or_else(|| v.get("conversation"))
+        .or_else(|| v.get("dialog"))
+        .and_then(|x| x.as_array())
+    {
         let mut msgs = Vec::new();
         if let Some(s) = &system {
             msgs.push(json!({ "role": "system", "content": s }));
         }
         for m in arr {
             if let Some(s) = m.as_str() {
-                let role = if msgs.len() % 2 == 0 { "user" } else { "assistant" };
+                let role = if msgs.len() % 2 == 0 {
+                    "user"
+                } else {
+                    "assistant"
+                };
                 if !s.trim().is_empty() {
                     msgs.push(json!({ "role": role, "content": s.trim() }));
                 }
                 continue;
             }
-            let r = m.get("role").or_else(|| m.get("from")).or_else(|| m.get("speaker")).and_then(|x| x.as_str()).unwrap_or("");
+            let r = m
+                .get("role")
+                .or_else(|| m.get("from"))
+                .or_else(|| m.get("speaker"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             let role = match r.to_ascii_lowercase().as_str() {
                 "system" => "system",
                 "user" | "human" | "prompter" | "customer" | "a" | "speaker_a" => "user",
-                "assistant" | "gpt" | "bot" | "model" | "ai" | "chatgpt" | "b" | "speaker_b" => "assistant",
+                "assistant" | "gpt" | "bot" | "model" | "ai" | "chatgpt" | "b" | "speaker_b" => {
+                    "assistant"
+                }
                 _ => continue,
             };
-            if let Some(c) = m.get("content").or_else(|| m.get("value")).or_else(|| m.get("text")).and_then(str_val) {
+            if let Some(c) = m
+                .get("content")
+                .or_else(|| m.get("value"))
+                .or_else(|| m.get("text"))
+                .and_then(str_val)
+            {
                 msgs.push(json!({ "role": role, "content": c }));
             }
         }
@@ -172,14 +264,24 @@ fn normalize_trainable_record(v: &Value) -> Option<Value> {
     if let Some(turns) = v.get("turns").and_then(|t| t.as_array()) {
         let mut msgs = Vec::new();
         for t in turns {
-            let role_raw = t.get("role").or_else(|| t.get("from")).or_else(|| t.get("speaker")).and_then(|x| x.as_str()).unwrap_or("");
+            let role_raw = t
+                .get("role")
+                .or_else(|| t.get("from"))
+                .or_else(|| t.get("speaker"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             let role = match role_raw.to_ascii_lowercase().as_str() {
                 "system" => "system",
                 "user" | "human" | "a" | "speaker_a" => "user",
                 "assistant" | "ai" | "bot" | "b" | "speaker_b" => "assistant",
                 _ => continue,
             };
-            if let Some(content) = t.get("content").or_else(|| t.get("value")).or_else(|| t.get("text")).and_then(str_val) {
+            if let Some(content) = t
+                .get("content")
+                .or_else(|| t.get("value"))
+                .or_else(|| t.get("text"))
+                .and_then(str_val)
+            {
                 msgs.push(json!({ "role": role, "content": content }));
             }
         }
@@ -188,7 +290,12 @@ fn normalize_trainable_record(v: &Value) -> Option<Value> {
         }
     }
     // EmpatheticDialogues parquet rows: prompt/context + utterance
-    if let (Some(p), Some(u)) = (v.get("prompt").or_else(|| v.get("context")).and_then(str_val), v.get("utterance").and_then(str_val)) {
+    if let (Some(p), Some(u)) = (
+        v.get("prompt")
+            .or_else(|| v.get("context"))
+            .and_then(str_val),
+        v.get("utterance").and_then(str_val),
+    ) {
         let mut msgs = Vec::new();
         if let Some(s) = system {
             msgs.push(json!({ "role": "system", "content": s }));
@@ -198,7 +305,10 @@ fn normalize_trainable_record(v: &Value) -> Option<Value> {
         return Some(json!({ "messages": msgs }));
     }
     // BlendedSkillTalk parquet rows: free_messages / guided_messages / previous_utterance
-    if let (Some(free), Some(guided)) = (v.get("free_messages").and_then(|x| x.as_array()), v.get("guided_messages").and_then(|x| x.as_array())) {
+    if let (Some(free), Some(guided)) = (
+        v.get("free_messages").and_then(|x| x.as_array()),
+        v.get("guided_messages").and_then(|x| x.as_array()),
+    ) {
         let mut lines = Vec::new();
         if let Some(prev) = v.get("previous_utterance").and_then(|x| x.as_array()) {
             for p in prev {
@@ -215,14 +325,21 @@ fn normalize_trainable_record(v: &Value) -> Option<Value> {
                 lines.push(s);
             }
         }
-        if let Some(d) = alternating_dialogue(&lines, v.get("context").and_then(str_val).as_deref()) {
+        if let Some(d) = alternating_dialogue(&lines, v.get("context").and_then(str_val).as_deref())
+        {
             return Some(d);
         }
     }
     // Alpaca, Dolly-15k (instruction + context + response), QA
     let user = match (
-        v.get("instruction").or_else(|| v.get("prompt")).or_else(|| v.get("question")).or_else(|| v.get("query")).and_then(str_val),
-        v.get("input").or_else(|| v.get("context")).and_then(str_val),
+        v.get("instruction")
+            .or_else(|| v.get("prompt"))
+            .or_else(|| v.get("question"))
+            .or_else(|| v.get("query"))
+            .and_then(str_val),
+        v.get("input")
+            .or_else(|| v.get("context"))
+            .and_then(str_val),
     ) {
         (Some(i), Some(c)) => Some(format!("{i}\n\n{c}")),
         (Some(i), None) => Some(i),
@@ -245,7 +362,12 @@ fn normalize_trainable_record(v: &Value) -> Option<Value> {
         msgs.push(json!({ "role": "assistant", "content": a }));
         return Some(json!({ "messages": msgs }));
     }
-    if let Some(t) = v.get("text").or_else(|| v.get("utterance")).or_else(|| v.get("dialogue")).and_then(str_val) {
+    if let Some(t) = v
+        .get("text")
+        .or_else(|| v.get("utterance"))
+        .or_else(|| v.get("dialogue"))
+        .and_then(str_val)
+    {
         return Some(json!({ "text": t }));
     }
     None
@@ -260,7 +382,11 @@ fn parse_parquet_rows(bytes: &[u8]) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
-fn extract_cornell_and_dailydialog(label: &str, text: &str, cornell_lines: &mut HashMap<String, String>) -> Vec<Value> {
+fn extract_cornell_and_dailydialog(
+    label: &str,
+    text: &str,
+    cornell_lines: &mut HashMap<String, String>,
+) -> Vec<Value> {
     let mut convs = Vec::new();
     let lower = label.to_ascii_lowercase();
     if lower.ends_with("movie_lines.txt") {
@@ -291,7 +417,11 @@ fn extract_cornell_and_dailydialog(label: &str, text: &str, cornell_lines: &mut 
     }
     if text.contains("__eou__") {
         for line in text.lines() {
-            let utts: Vec<String> = line.split("__eou__").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let utts: Vec<String> = line
+                .split("__eou__")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             if let Some(d) = alternating_dialogue(&utts, None) {
                 convs.push(d);
             }
@@ -341,14 +471,34 @@ impl CategoryWriters {
         Ok(())
     }
 
-    fn write_asset_if_fits(&mut self, category: &str, label: &str, hash: &str, bytes: &[u8]) -> Result<()> {
+    fn write_asset_if_fits(
+        &mut self,
+        category: &str,
+        label: &str,
+        hash: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
         let headroom = self.max_bytes.saturating_sub(self.used_bytes);
-        if (bytes.len() as u64) * 2 >= headroom || self.used_bytes + (bytes.len() as u64) > self.max_bytes * 85 / 100 {
+        if (bytes.len() as u64) * 2 >= headroom
+            || self.used_bytes + (bytes.len() as u64) > self.max_bytes * 85 / 100
+        {
             return Ok(());
         }
         let base = label.rsplit("::").next().unwrap_or(label);
-        let ext = base.rsplit('.').next().filter(|e| e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("bin");
-        let fname = format!("{}_{}.{}", &hash[..12], base.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(24).collect::<String>(), ext);
+        let ext = base
+            .rsplit('.')
+            .next()
+            .filter(|e| e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or("bin");
+        let fname = format!(
+            "{}_{}.{}",
+            &hash[..12],
+            base.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .take(24)
+                .collect::<String>(),
+            ext
+        );
         let dest = self.devoured_dir.join(category).join(fname);
         if !dest.exists() {
             fsx::write_bytes(&dest, bytes)?;
@@ -361,7 +511,9 @@ impl CategoryWriters {
 
     fn flush_one(&mut self, category: &str, ext: &str) -> Result<()> {
         let key = format!("{category}.{ext}");
-        let Some(buf) = self.buffers.get_mut(&key) else { return Ok(()) };
+        let Some(buf) = self.buffers.get_mut(&key) else {
+            return Ok(());
+        };
         if buf.is_empty() {
             return Ok(());
         }
@@ -377,7 +529,10 @@ impl CategoryWriters {
         }
         let short = &sha256_hex(&data)[..12];
         self.shard_idx += 1;
-        let path = self.devoured_dir.join(category).join(format!("{category}_{:03}_{short}.{ext}", self.shard_idx));
+        let path = self
+            .devoured_dir
+            .join(category)
+            .join(format!("{category}_{:03}_{short}.{ext}", self.shard_idx));
         let mut f = std::fs::File::create(&path)?;
         f.write_all(&data)?;
         self.used_bytes = current.saturating_add(needed);
@@ -399,7 +554,12 @@ impl CategoryWriters {
 
 /// Ingest `inputs` (files, folders, `.tar`, `.zip`, `.gz`, `.parquet`, `.docx`, 3D, audio, video, images, binaries)
 /// into `workspace/data/devoured/<modality>/` with ZERO silent skips and SHA-256 deduplication, staying within `max_isolation_bytes`.
-pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isolation_bytes: u64) -> Result<DigestReport> {
+pub fn devour(
+    inputs: &[PathBuf],
+    workspace: &Path,
+    budget_root: &Path,
+    max_isolation_bytes: u64,
+) -> Result<DigestReport> {
     let devoured_dir = workspace.join("data").join("devoured");
     let tasks_dir = workspace.join("state").join("tasks");
     let lib_path = workspace.join("state").join("omnivore_library.json");
@@ -418,7 +578,13 @@ pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isol
     // Ensure movie_lines.txt sorts before movie_conversations.txt when scanning Cornell datasets.
     all_inputs.sort_by_key(|p| {
         let s = p.to_string_lossy().to_ascii_lowercase();
-        let rank = if s.ends_with("movie_lines.txt") { 0u8 } else if s.ends_with("movie_conversations.txt") { 1u8 } else { 2u8 };
+        let rank = if s.ends_with("movie_lines.txt") {
+            0u8
+        } else if s.ends_with("movie_conversations.txt") {
+            1u8
+        } else {
+            2u8
+        };
         (rank, s)
     });
 
@@ -443,22 +609,45 @@ pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isol
                     Ok(rows) => {
                         for r in rows {
                             if let Some(norm) = normalize_trainable_record(&r) {
-                                let cat = if norm.get("messages").is_some() { "conversations" } else { "text" };
-                                writers.push_bytes(cat, "jsonl", format!("{}\n", norm).as_bytes())?;
+                                let cat = if norm.get("messages").is_some() {
+                                    "conversations"
+                                } else {
+                                    "text"
+                                };
+                                writers.push_bytes(
+                                    cat,
+                                    "jsonl",
+                                    format!("{}\n", norm).as_bytes(),
+                                )?;
                                 report.json_records_fed += 1;
                             } else {
-                                let doc = json!({ "text": format!("// source: {}\n{}", entry.label, r) });
-                                writers.push_bytes("text", "jsonl", format!("{doc}\n").as_bytes())?;
+                                let doc =
+                                    json!({ "text": format!("// source: {}\n{}", entry.label, r) });
+                                writers.push_bytes(
+                                    "text",
+                                    "jsonl",
+                                    format!("{doc}\n").as_bytes(),
+                                )?;
                                 report.json_records_fed += 1;
                             }
                         }
                     }
                     Err(e) => {
-                        report.notes.push(format!("{}: parquet structured fallback ({e})", entry.label));
+                        report.notes.push(format!(
+                            "{}: parquet structured fallback ({e})",
+                            entry.label
+                        ));
                         let ud = digest_universal(&entry.label, &entry.bytes);
-                        *report.universal_by_category.entry("other".into()).or_insert(0) += 1;
+                        *report
+                            .universal_by_category
+                            .entry("other".into())
+                            .or_insert(0) += 1;
                         report.universal_digested += 1;
-                        writers.push_bytes("other", "jsonl", format!("{}\n", json!({"text": ud.summary_text})).as_bytes())?;
+                        writers.push_bytes(
+                            "other",
+                            "jsonl",
+                            format!("{}\n", json!({"text": ud.summary_text})).as_bytes(),
+                        )?;
                         report.text_docs_fed += 1;
                     }
                 },
@@ -472,11 +661,23 @@ pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isol
                         "document" => "text",
                         _ => "other",
                     };
-                    *report.universal_by_category.entry(target_dir.to_string()).or_insert(0) += 1;
+                    *report
+                        .universal_by_category
+                        .entry(target_dir.to_string())
+                        .or_insert(0) += 1;
                     report.universal_digested += 1;
-                    writers.push_bytes(target_dir, "jsonl", format!("{}\n", json!({"text": ud.summary_text})).as_bytes())?;
+                    writers.push_bytes(
+                        target_dir,
+                        "jsonl",
+                        format!("{}\n", json!({"text": ud.summary_text})).as_bytes(),
+                    )?;
                     if matches!(target_dir, "images" | "audio" | "3d" | "video") {
-                        let _ = writers.write_asset_if_fits(target_dir, &entry.label, &hash, &entry.bytes);
+                        let _ = writers.write_asset_if_fits(
+                            target_dir,
+                            &entry.label,
+                            &hash,
+                            &entry.bytes,
+                        );
                     }
                     report.text_docs_fed += 1;
                 }
@@ -495,51 +696,94 @@ pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isol
                             writers.push_bytes(cat, "jsonl", format!("{norm}\n").as_bytes())?;
                             report.json_records_fed += 1;
                         } else {
-                            let cat = if is_code_label(&entry.label) { "code" } else { "text" };
-                            let doc = json!({ "text": format!("// source: {}\n{}", entry.label, r) });
+                            let cat = if is_code_label(&entry.label) {
+                                "code"
+                            } else {
+                                "text"
+                            };
+                            let doc =
+                                json!({ "text": format!("// source: {}\n{}", entry.label, r) });
                             writers.push_bytes(cat, "jsonl", format!("{doc}\n").as_bytes())?;
                             report.json_records_fed += 1;
                         }
                     }
                     if bad > 0 {
                         // Never silently drop unparsed lines: preserve raw text cleanly.
-                        report.notes.push(format!("{}: preserved {bad} non-JSON lines into text/", entry.label));
+                        report.notes.push(format!(
+                            "{}: preserved {bad} non-JSON lines into text/",
+                            entry.label
+                        ));
                         let trimmed = text.trim();
                         if !trimmed.is_empty() {
-                            writers.push_bytes("text", "txt", format!("### {}\n{}\n\n", entry.label, trimmed).as_bytes())?;
+                            writers.push_bytes(
+                                "text",
+                                "txt",
+                                format!("### {}\n{}\n\n", entry.label, trimmed).as_bytes(),
+                            )?;
                             report.text_docs_fed += 1;
                         }
                     }
                 }
                 FileKind::Delimited => {
                     let text = decode_text(&entry.bytes);
-                    let safe_name: String = entry.label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    let safe_name: String = entry
+                        .label
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
                     let short = &hash[..12];
                     if let Ok(task) = build_table_task(&entry.label, &text) {
-                        let out_p = tasks_dir.join(format!("table_{short}_{}.json", &safe_name[safe_name.len().saturating_sub(24)..]));
+                        let out_p = tasks_dir.join(format!(
+                            "table_{short}_{}.json",
+                            &safe_name[safe_name.len().saturating_sub(24)..]
+                        ));
                         if fsx::write_json(&out_p, &serde_json::to_value(&task)?, true).is_ok() {
                             report.tables_built += 1;
                         }
                     }
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
-                        writers.push_bytes("text", "txt", format!("### {}\n{}\n\n", entry.label, trimmed).as_bytes())?;
+                        writers.push_bytes(
+                            "text",
+                            "txt",
+                            format!("### {}\n{}\n\n", entry.label, trimmed).as_bytes(),
+                        )?;
                         report.text_docs_fed += 1;
                     }
                 }
                 FileKind::Text | FileKind::OfficeDoc => {
                     let text = decode_text(&entry.bytes);
-                    let convs = extract_cornell_and_dailydialog(&entry.label, &text, &mut cornell_lines);
+                    let convs =
+                        extract_cornell_and_dailydialog(&entry.label, &text, &mut cornell_lines);
                     if !convs.is_empty() {
                         for c in convs {
-                            writers.push_bytes("conversations", "jsonl", format!("{c}\n").as_bytes())?;
+                            writers.push_bytes(
+                                "conversations",
+                                "jsonl",
+                                format!("{c}\n").as_bytes(),
+                            )?;
                             report.json_records_fed += 1;
                         }
+                    } else if entry
+                        .label
+                        .to_ascii_lowercase()
+                        .ends_with("movie_lines.txt")
+                        && !cornell_lines.is_empty()
+                    {
+                        // Already indexed in memory for movie_conversations.txt; avoid duplicating raw `+++$+++` markup into text/.
                     } else {
                         let trimmed = text.trim();
-                        let cat = if is_code_label(&entry.label) { "code" } else { "text" };
+                        let cat = if is_code_label(&entry.label) {
+                            "code"
+                        } else {
+                            "text"
+                        };
                         let payload = if trimmed.is_empty() {
-                            format!("### {}\n[empty file {} bytes]\n\n", entry.label, entry.bytes.len())
+                            format!(
+                                "### {}\n[empty file {} bytes]\n\n",
+                                entry.label,
+                                entry.bytes.len()
+                            )
                         } else {
                             format!("### {}\n{}\n\n", entry.label, trimmed)
                         };
@@ -549,7 +793,11 @@ pub fn devour(inputs: &[PathBuf], workspace: &Path, budget_root: &Path, max_isol
                 }
                 FileKind::ArchiveZip | FileKind::ArchiveTar | FileKind::ArchiveGzip => {
                     let ud = digest_universal(&entry.label, &entry.bytes);
-                    writers.push_bytes("other", "jsonl", format!("{}\n", json!({"text": ud.summary_text})).as_bytes())?;
+                    writers.push_bytes(
+                        "other",
+                        "jsonl",
+                        format!("{}\n", json!({"text": ud.summary_text})).as_bytes(),
+                    )?;
                     report.text_docs_fed += 1;
                 }
             }
@@ -582,9 +830,11 @@ mod tests {
             zw.start_file("dup.txt", opts).unwrap();
             zw.write_all(b"hello world from dreams").unwrap();
             zw.start_file("b.jsonl", opts).unwrap();
-            zw.write_all(b"{\"prompt\":\"hi\",\"completion\":\"hello\"}\n{bad json\n").unwrap();
+            zw.write_all(b"{\"prompt\":\"hi\",\"completion\":\"hello\"}\n{bad json\n")
+                .unwrap();
             zw.start_file("lib.rs", opts).unwrap();
-            zw.write_all(b"pub fn add(a: i32, b: i32) -> i32 { a + b }").unwrap();
+            zw.write_all(b"pub fn add(a: i32, b: i32) -> i32 { a + b }")
+                .unwrap();
             zw.finish().unwrap();
         }
         let tar_path = dir.join("pack.tar");

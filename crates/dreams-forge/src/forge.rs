@@ -28,9 +28,13 @@ impl MlpAgent {
             in_dim,
             hidden,
             out_dim,
-            w1: (0..in_dim * hidden).map(|_| (rng.normal() * s1) as f32).collect(),
+            w1: (0..in_dim * hidden)
+                .map(|_| (rng.normal() * s1) as f32)
+                .collect(),
             b1: vec![0.0; hidden],
-            w2: (0..hidden * out_dim).map(|_| (rng.normal() * s2) as f32).collect(),
+            w2: (0..hidden * out_dim)
+                .map(|_| (rng.normal() * s2) as f32)
+                .collect(),
             b2: vec![0.0; out_dim],
         }
     }
@@ -126,7 +130,9 @@ pub struct EpisodicMemory {
 
 impl EpisodicMemory {
     pub fn new(workspace: &Path) -> Self {
-        Self { path: workspace.join("state").join("episodic_memory.json") }
+        Self {
+            path: workspace.join("state").join("episodic_memory.json"),
+        }
     }
 
     pub fn all(&self) -> Vec<EpisodeRecord> {
@@ -147,9 +153,16 @@ impl EpisodicMemory {
         let mut matches: Vec<EpisodeRecord> = self
             .all()
             .into_iter()
-            .filter(|e| e.task_name.to_ascii_lowercase().contains(&q) || e.family.to_ascii_lowercase().contains(&q))
+            .filter(|e| {
+                e.task_name.to_ascii_lowercase().contains(&q)
+                    || e.family.to_ascii_lowercase().contains(&q)
+            })
             .collect();
-        matches.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        matches.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         matches
     }
 }
@@ -160,7 +173,9 @@ pub struct Zoo {
 
 impl Zoo {
     pub fn new(workspace: &Path) -> Self {
-        Self { dir: workspace.join("state").join("zoo") }
+        Self {
+            dir: workspace.join("state").join("zoo"),
+        }
     }
 
     pub fn save_agent(&self, name: &str, agent: &MlpAgent, loss: f32) -> anyhow::Result<()> {
@@ -192,7 +207,10 @@ pub struct CartPoleEnv {
 
 impl CartPoleEnv {
     pub fn new() -> Self {
-        Self { state: [0.0, 0.0, 0.05, 0.0], steps: 0 }
+        Self {
+            state: [0.0, 0.0, 0.05, 0.0],
+            steps: 0,
+        }
     }
 
     pub fn step(&mut self, action: usize) -> (bool, f64) {
@@ -229,7 +247,12 @@ mod tests {
             name: "sum".into(),
             delimiter: ',',
             headers: vec!["a".into(), "b".into(), "y".into()],
-            features: vec![vec![1.0, 2.0], vec![2.0, 3.0], vec![0.0, 4.0], vec![3.0, 1.0]],
+            features: vec![
+                vec![1.0, 2.0],
+                vec![2.0, 3.0],
+                vec![0.0, 4.0],
+                vec![3.0, 1.0],
+            ],
             targets: vec![3.0, 5.0, 4.0, 4.0],
             is_classification: false,
             classes: vec![],

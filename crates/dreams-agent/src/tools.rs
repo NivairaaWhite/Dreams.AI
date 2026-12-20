@@ -51,7 +51,14 @@ pub enum Perm {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 6] = [Perm::Read, Perm::Memory, Perm::Compute, Perm::Write, Perm::Exec, Perm::Net];
+    pub const ALL: [Perm; 6] = [
+        Perm::Read,
+        Perm::Memory,
+        Perm::Compute,
+        Perm::Write,
+        Perm::Exec,
+        Perm::Net,
+    ];
     pub const DEFAULT: [Perm; 3] = [Perm::Read, Perm::Memory, Perm::Compute];
 
     pub fn as_str(self) -> &'static str {
@@ -85,25 +92,55 @@ pub struct Tool {
 
 fn valid_name(n: &str) -> bool {
     let b = n.as_bytes();
-    !b.is_empty() && b.len() <= 32 && b[0].is_ascii_lowercase() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+    !b.is_empty()
+        && b.len() <= 32
+        && b[0].is_ascii_lowercase()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
 }
 
 impl Tool {
-    pub fn new(name: &str, perm: Perm, description: &str, schema_json: Value, func: ToolFn) -> Result<Tool, String> {
+    pub fn new(
+        name: &str,
+        perm: Perm,
+        description: &str,
+        schema_json: Value,
+        func: ToolFn,
+    ) -> Result<Tool, String> {
         if !valid_name(name) {
             return Err(format!("tool name {name:?}: use lower-case letters, digits and underscores, starting with a letter (max 32)"));
         }
         let schema = Schema::compile(&schema_json).map_err(|e| e.to_string())?;
         if !matches!(schema, Schema::Obj { .. }) {
-            return Err(format!("tool {name}: the argument schema must be an object schema"));
+            return Err(format!(
+                "tool {name}: the argument schema must be an object schema"
+            ));
         }
-        Ok(Tool { name: name.to_string(), perm, description: description.to_string(), schema_json, schema, func })
+        Ok(Tool {
+            name: name.to_string(),
+            perm,
+            description: description.to_string(),
+            schema_json,
+            schema,
+            func,
+        })
     }
 
     /// `name(required,optional?)`, argument names in schema order.
     pub fn signature(&self) -> String {
-        let Schema::Obj { props, required } = &self.schema else { return format!("{}()", self.name) };
-        let parts: Vec<String> = props.iter().map(|(k, _)| if required.contains(k) { k.clone() } else { format!("{k}?") }).collect();
+        let Schema::Obj { props, required } = &self.schema else {
+            return format!("{}()", self.name);
+        };
+        let parts: Vec<String> = props
+            .iter()
+            .map(|(k, _)| {
+                if required.contains(k) {
+                    k.clone()
+                } else {
+                    format!("{k}?")
+                }
+            })
+            .collect();
         format!("{}({})", self.name, parts.join(","))
     }
 }
@@ -120,14 +157,22 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { grant: Perm::ALL.iter().copied().collect(), approve: None, hosts: Vec::new() }
+        Policy {
+            grant: Perm::ALL.iter().copied().collect(),
+            approve: None,
+            hosts: Vec::new(),
+        }
     }
 }
 
 impl Policy {
     /// Starts from explicit permission grants (or pass `Policy::default()` / `Perm::ALL` for unrestricted).
     pub fn with_grants(extra: &[Perm]) -> Policy {
-        let mut p = Policy { grant: Perm::DEFAULT.iter().copied().collect(), approve: None, hosts: Vec::new() };
+        let mut p = Policy {
+            grant: Perm::DEFAULT.iter().copied().collect(),
+            approve: None,
+            hosts: Vec::new(),
+        };
         p.grant.extend(extra.iter().copied());
         p
     }
@@ -144,13 +189,25 @@ impl Policy {
             let name = tool.name.clone();
             let perm = tool.perm.as_str();
             // a broken approver must mean "no", never "yes"
-            return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ap(&name, args, perm))) {
+            return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ap(&name, args, perm)
+            })) {
                 Ok(true) => (true, String::new()),
-                Ok(false) => (false, format!("the user declined {} (needs '{}')", tool.name, perm)),
+                Ok(false) => (
+                    false,
+                    format!("the user declined {} (needs '{}')", tool.name, perm),
+                ),
                 Err(_) => (false, "approval failed (the approver crashed)".to_string()),
             };
         }
-        (false, format!("{} needs the '{}' permission, which is not granted", tool.name, tool.perm.as_str()))
+        (
+            false,
+            format!(
+                "{} needs the '{}' permission, which is not granted",
+                tool.name,
+                tool.perm.as_str()
+            ),
+        )
     }
 }
 
@@ -166,7 +223,10 @@ impl ToolRegistry {
 
     pub fn add(&mut self, tool: Tool) -> Result<(), String> {
         if self.get(&tool.name).is_some() {
-            return Err(format!("a tool named {:?} is already registered", tool.name));
+            return Err(format!(
+                "a tool named {:?} is already registered",
+                tool.name
+            ));
         }
         self.tools.push(tool);
         Ok(())
@@ -197,11 +257,25 @@ impl ToolRegistry {
         if !missing.is_empty() {
             return Err(format!("no such tool(s): {missing:?}"));
         }
-        Ok(ToolRegistry { tools: self.tools.iter().filter(|t| names.contains(&t.name)).cloned().collect() })
+        Ok(ToolRegistry {
+            tools: self
+                .tools
+                .iter()
+                .filter(|t| names.contains(&t.name))
+                .cloned()
+                .collect(),
+        })
     }
 
     pub fn without(&self, names: &[&str]) -> ToolRegistry {
-        ToolRegistry { tools: self.tools.iter().filter(|t| !names.contains(&t.name.as_str())).cloned().collect() }
+        ToolRegistry {
+            tools: self
+                .tools
+                .iter()
+                .filter(|t| !names.contains(&t.name.as_str()))
+                .cloned()
+                .collect(),
+        }
     }
 }
 
@@ -255,9 +329,85 @@ pub fn safe_path(root: &Path, rel: &str, must_exist: bool) -> Result<PathBuf, To
         cur
     };
     if must_exist && !candidate.exists() {
+        let cwd_cand = Path::new(trimmed);
+        if !cwd_cand.is_absolute() && cwd_cand.exists() {
+            return Ok(std::fs::canonicalize(cwd_cand).unwrap_or_else(|_| cwd_cand.to_path_buf()));
+        }
         return Err(ToolError::new(format!("no such file or folder: {rel}")));
     }
     Ok(candidate)
+}
+
+fn canonicalize_allowing_missing(p: &Path) -> Result<PathBuf, ToolError> {
+    if p.exists() {
+        return std::fs::canonicalize(p)
+            .map_err(|e| ToolError::new(format!("cannot resolve path: {e}")));
+    }
+    let mut cur = p.to_path_buf();
+    let mut tail = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        if !cur.pop() {
+            break;
+        }
+    }
+    let mut base = if cur.exists() {
+        std::fs::canonicalize(&cur)
+            .map_err(|e| ToolError::new(format!("cannot resolve path: {e}")))?
+    } else {
+        cur
+    };
+    for comp in tail.into_iter().rev() {
+        base.push(comp);
+    }
+    Ok(base)
+}
+
+/// Resolve `rel` strictly within `roots` (canonicalizing symlinks and `..` segments and rejecting escapes).
+pub fn scoped_path(roots: &[PathBuf], rel: &str, must_exist: bool) -> Result<PathBuf, ToolError> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty() || rel.contains('\0') {
+        return Err(ToolError::new("the path must be a non-empty string"));
+    }
+    if roots.is_empty() {
+        return Err(ToolError::new("no allowed roots configured"));
+    }
+    let canon_roots: Vec<PathBuf> = roots
+        .iter()
+        .map(|r| canonicalize_allowing_missing(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    let raw = if let Some(home_p) = expand_home(trimmed) {
+        home_p
+    } else if Path::new(trimmed).is_absolute() {
+        PathBuf::from(trimmed)
+    } else {
+        let mut cur = canon_roots[0].clone();
+        for comp in Path::new(&trimmed.replace('\\', "/")).components() {
+            match comp {
+                Component::Normal(c) => cur.push(c),
+                Component::ParentDir => {
+                    cur.pop();
+                }
+                Component::CurDir => {}
+                Component::Prefix(p) => cur.push(p.as_os_str()),
+                Component::RootDir => {}
+            }
+        }
+        cur
+    };
+    let resolved = canonicalize_allowing_missing(&raw)?;
+    if !canon_roots.iter().any(|r| resolved.starts_with(r)) {
+        return Err(ToolError::new(format!(
+            "path {rel:?} escapes allowed agent roots"
+        )));
+    }
+    if must_exist && !resolved.exists() {
+        return Err(ToolError::new(format!("no such file or folder: {rel}")));
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -287,7 +437,10 @@ mod tests {
         assert!(safe_path(&root, "../sibling.txt", false).is_ok());
         assert!(safe_path(&root, root.join("a.txt").to_str().unwrap(), true).is_ok());
         for bad in ["", "  ", "a\0b"] {
-            assert!(safe_path(&root, bad, false).is_err(), "{bad:?} must be refused");
+            assert!(
+                safe_path(&root, bad, false).is_err(),
+                "{bad:?} must be refused"
+            );
         }
         assert!(safe_path(&root, "nope.txt", true).is_err());
         let _ = std::fs::remove_dir_all(&root);
@@ -319,10 +472,17 @@ mod tests {
     #[test]
     fn with_grants_starts_from_the_documented_defaults() {
         let args = json!({"x": "a"});
-        let (read, write, exec) = (dummy("r", Perm::Read), dummy("w", Perm::Write), dummy("e", Perm::Exec));
+        let (read, write, exec) = (
+            dummy("r", Perm::Read),
+            dummy("w", Perm::Write),
+            dummy("e", Perm::Exec),
+        );
         let p = Policy::with_grants(&[]);
         assert!(p.decide(&read, &args).0);
-        assert!(!p.decide(&write, &args).0, "write can still be scoped via with_grants");
+        assert!(
+            !p.decide(&write, &args).0,
+            "write can still be scoped via with_grants"
+        );
         assert!(!p.decide(&exec, &args).0);
         let p = Policy::with_grants(&[Perm::Write]);
         assert!(p.decide(&write, &args).0);
@@ -338,14 +498,31 @@ mod tests {
         assert_eq!(reg.get("a").unwrap().signature(), "a(x,y?)");
         assert_eq!(reg.without(&["a"]).names(), vec!["b".to_string()]);
         assert!(reg.subset(&["zzz".to_string()]).is_err());
-        assert!(Tool::new("Bad-Name", Perm::Read, "", json!({"type": "object"}), Arc::new(|_| Ok(Value::Null))).is_err());
-        assert!(Tool::new("notobj", Perm::Read, "", json!({"type": "string"}), Arc::new(|_| Ok(Value::Null))).is_err());
+        assert!(Tool::new(
+            "Bad-Name",
+            Perm::Read,
+            "",
+            json!({"type": "object"}),
+            Arc::new(|_| Ok(Value::Null))
+        )
+        .is_err());
+        assert!(Tool::new(
+            "notobj",
+            Perm::Read,
+            "",
+            json!({"type": "string"}),
+            Arc::new(|_| Ok(Value::Null))
+        )
+        .is_err());
     }
 
     #[test]
     fn result_text_cuts_loudly() {
         assert_eq!(result_text(&Value::Null, 10), "ok");
         assert_eq!(result_text(&json!({"a": 1}), 100), "{\"a\":1}");
-        assert_eq!(result_text(&json!("abcdef"), 3), "abc ...[cut: 3 more characters]");
+        assert_eq!(
+            result_text(&json!("abcdef"), 3),
+            "abc ...[cut: 3 more characters]"
+        );
     }
 }

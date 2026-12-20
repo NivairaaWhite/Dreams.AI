@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-gpu = ["turboquant/gpu"]
+gpu = []
 
 [dependencies]
 anyhow.workspace = true
@@ -15,4 +15,3 @@ serde.workspace = true
 serde_json.workspace = true
 rayon.workspace = true
 sha2.workspace = true
-turboquant.workspace = true

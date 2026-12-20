@@ -48,6 +48,78 @@ pub fn shannon_entropy(bytes: &[u8]) -> f64 {
     h
 }
 
+pub fn is_binary_magic(bytes: &[u8], lower_name: &str) -> bool {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"BM")
+        || bytes.starts_with(b"%PDF-")
+        || bytes.starts_with(b"\x7fELF")
+        || bytes.starts_with(b"\x00asm")
+        || bytes.starts_with(b"OggS")
+        || bytes.starts_with(b"fLaC")
+        || bytes.starts_with(b"ID3")
+        || bytes.starts_with(b"glTF")
+        || bytes.starts_with(b"SQLite format 3\0")
+        || (bytes.len() >= 12
+            && &bytes[0..4] == b"RIFF"
+            && (matches!(&bytes[8..12], b"WAVE" | b"WEBP" | b"AVI ")))
+    {
+        return true;
+    }
+    let ext = lower_name.rsplit('.').next().unwrap_or("");
+    matches!(
+        ext,
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "tiff"
+            | "tif"
+            | "avif"
+            | "wav"
+            | "mp3"
+            | "ogg"
+            | "flac"
+            | "m4a"
+            | "aac"
+            | "opus"
+            | "mp4"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "mov"
+            | "obj"
+            | "stl"
+            | "ply"
+            | "glb"
+            | "gltf"
+            | "fbx"
+            | "pdf"
+            | "exe"
+            | "dll"
+            | "so"
+            | "dylib"
+            | "bin"
+            | "cact"
+            | "npz"
+            | "npy"
+            | "ttf"
+            | "otf"
+            | "woff"
+            | "woff2"
+            | "pyc"
+            | "class"
+            | "o"
+            | "a"
+            | "lib"
+    )
+}
+
 pub fn identify(bytes: &[u8], name: &str) -> FileKind {
     let lower = name.to_ascii_lowercase();
     if bytes.starts_with(b"PAR1") || lower.ends_with(".parquet") {
@@ -56,7 +128,10 @@ pub fn identify(bytes: &[u8], name: &str) -> FileKind {
     if lower.ends_with(".docx") || lower.ends_with(".odt") {
         return FileKind::OfficeDoc;
     }
-    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") || lower.ends_with(".zip") {
+    if bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || lower.ends_with(".zip")
+    {
         return FileKind::ArchiveZip;
     }
     if bytes.starts_with(&[0x1f, 0x8b]) || lower.ends_with(".gz") || lower.ends_with(".tgz") {
@@ -65,21 +140,41 @@ pub fn identify(bytes: &[u8], name: &str) -> FileKind {
     if (bytes.len() > 265 && &bytes[257..262] == b"ustar") || lower.ends_with(".tar") {
         return FileKind::ArchiveTar;
     }
-    let sample = &bytes[..bytes.len().min(8192)];
-    let nul_frac = sample.iter().filter(|&&b| b == 0).count() as f64 / sample.len().max(1) as f64;
-    let is_utf16 = sample.starts_with(&[0xff, 0xfe]) || sample.starts_with(&[0xfe, 0xff]);
-    if !is_utf16 && nul_frac > 0.02 {
+    if is_binary_magic(bytes, &lower) {
         return FileKind::Binary;
+    }
+    let sample = &bytes[..bytes.len().min(8192)];
+    let is_utf16 = sample.starts_with(&[0xff, 0xfe]) || sample.starts_with(&[0xfe, 0xff]);
+    if !is_utf16 && !sample.is_empty() {
+        let nul_count = sample.iter().filter(|&&b| b == 0).count();
+        let ctrl_count = sample
+            .iter()
+            .filter(|&&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+            .count();
+        if nul_count > 0 || (ctrl_count as f64 / sample.len() as f64) > 0.03 {
+            return FileKind::Binary;
+        }
     }
     let text = decode_text(bytes);
     let trimmed = text.trim_start_matches('\u{feff}').trim();
     if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
         return FileKind::Jsonl;
     }
-    if lower.ends_with(".json") || ((trimmed.starts_with('{') || trimmed.starts_with('[')) && serde_json::from_str::<Value>(trimmed).is_ok()) {
+    if lower.ends_with(".json")
+        || ((trimmed.starts_with('{') || trimmed.starts_with('['))
+            && serde_json::from_str::<Value>(trimmed).is_ok())
+    {
         return FileKind::Json;
     }
-    if trimmed.starts_with('{') && trimmed.lines().filter(|l| !l.trim().is_empty()).take(5).filter(|l| serde_json::from_str::<Value>(l).is_ok()).count() >= 2 {
+    if trimmed.starts_with('{')
+        && trimmed
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .take(5)
+            .filter(|l| serde_json::from_str::<Value>(l).is_ok())
+            .count()
+            >= 2
+    {
         return FileKind::Jsonl;
     }
     if lower.ends_with(".csv") || lower.ends_with(".tsv") {
@@ -96,11 +191,17 @@ pub fn decode_text(bytes: &[u8]) -> String {
         return decode_utf8_or_cp1252(&bytes[3..]);
     }
     if bytes.starts_with(&[0xff, 0xfe]) {
-        let u16s: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         return String::from_utf16_lossy(&u16s);
     }
     if bytes.starts_with(&[0xfe, 0xff]) {
-        let u16s: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
         return String::from_utf16_lossy(&u16s);
     }
     decode_utf8_or_cp1252(bytes)

@@ -64,7 +64,12 @@ pub struct TqConfig {
 
 impl TqConfig {
     pub fn new(key_bits: u8, value_bits: u8) -> TqConfig {
-        TqConfig { key_bits, value_bits, key_mode: KeyMode::Mse, seed: 42 }
+        TqConfig {
+            key_bits,
+            value_bits,
+            key_mode: KeyMode::Mse,
+            seed: 42,
+        }
     }
 
     pub fn with_strategy(mut self, strategy: &str) -> TqConfig {
@@ -75,7 +80,11 @@ impl TqConfig {
     /// Pulls out-of-range settings back into range instead of failing (`Prod` needs at least 2 key bits).
     pub fn clamped(self) -> TqConfig {
         let lo = if self.key_mode == KeyMode::Prod { 2 } else { 1 };
-        TqConfig { key_bits: self.key_bits.clamp(lo, 8), value_bits: self.value_bits.clamp(1, 8), ..self }
+        TqConfig {
+            key_bits: self.key_bits.clamp(lo, 8),
+            value_bits: self.value_bits.clamp(1, 8),
+            ..self
+        }
     }
 
     pub fn validate(&self, dim: usize) -> Result<()> {
@@ -84,7 +93,11 @@ impl TqConfig {
         }
         let lo = if self.key_mode == KeyMode::Prod { 2 } else { 1 };
         if self.key_bits < lo || self.key_bits > 8 {
-            bail!("key bits must be {lo}..=8 for {:?} keys (got {})", self.key_mode, self.key_bits);
+            bail!(
+                "key bits must be {lo}..=8 for {:?} keys (got {})",
+                self.key_mode,
+                self.key_bits
+            );
         }
         if self.value_bits < 1 || self.value_bits > 8 {
             bail!("value bits must be 1..=8 (got {})", self.value_bits);
@@ -103,7 +116,13 @@ pub fn record_bytes(dim: usize, cfg: &TqConfig) -> (usize, usize) {
 }
 
 /// Bytes one conversation's KV cache occupies: the dense cache is preallocated for the whole window, so is this.
-pub fn kv_bytes(layers: usize, kv_heads: usize, ctx: usize, head_dim: usize, tq: Option<&TqConfig>) -> usize {
+pub fn kv_bytes(
+    layers: usize,
+    kv_heads: usize,
+    ctx: usize,
+    head_dim: usize,
+    tq: Option<&TqConfig>,
+) -> usize {
     let slots = layers * kv_heads * ctx;
     match tq {
         None => slots * head_dim * 8,
@@ -224,7 +243,9 @@ pub struct Codebook {
 pub fn lloyd_max(d: usize, bits: u8) -> Codebook {
     let k = 1usize << bits;
     let span = (3.0 / (d as f64).sqrt()).min(0.95);
-    let mut c: Vec<f64> = (0..k).map(|i| -span + (i as f64 + 0.5) * 2.0 * span / k as f64).collect();
+    let mut c: Vec<f64> = (0..k)
+        .map(|i| -span + (i as f64 + 0.5) * 2.0 * span / k as f64)
+        .collect();
     for _ in 0..4000 {
         let bnd: Vec<f64> = (0..k - 1).map(|i| (c[i] + c[i + 1]) / 2.0).collect();
         let mut next: Vec<f64> = Vec::with_capacity(k);
@@ -243,7 +264,10 @@ pub fn lloyd_max(d: usize, bits: u8) -> Codebook {
         }
     }
     let boundaries: Vec<f64> = (0..k - 1).map(|i| (c[i] + c[i + 1]) / 2.0).collect();
-    Codebook { centroids: c, boundaries }
+    Codebook {
+        centroids: c,
+        boundaries,
+    }
 }
 
 /// Number of boundaries strictly below `x`: a value exactly on a boundary goes to the lower level. NaN goes to level 0.
@@ -324,7 +348,8 @@ pub struct Codec {
     value_c32: Vec<f32>,
 }
 
-static CODECS: OnceLock<Mutex<HashMap<(usize, TqConfig), Arc<Codec>>>> = OnceLock::new();
+type CodecCache = OnceLock<Mutex<HashMap<(usize, TqConfig), Arc<Codec>>>>;
+static CODECS: CodecCache = OnceLock::new();
 
 impl Codec {
     pub fn new(dim: usize, cfg: &TqConfig) -> Result<Codec> {
@@ -332,7 +357,11 @@ impl Codec {
         let prod = cfg.key_mode == KeyMode::Prod;
         let key_code_bits = if prod { cfg.key_bits - 1 } else { cfg.key_bits };
         let pi_k = rotation(dim, cfg.seed);
-        let s = if prod { gaussian_matrix(dim, cfg.seed.wrapping_add(1)) } else { Vec::new() };
+        let s = if prod {
+            gaussian_matrix(dim, cfg.seed.wrapping_add(1))
+        } else {
+            Vec::new()
+        };
         let pi_v = rotation(dim, cfg.seed.wrapping_add(2));
         let key_book = lloyd_max(dim, key_code_bits);
         let value_book = lloyd_max(dim, cfg.value_bits);
@@ -361,13 +390,17 @@ impl Codec {
     pub fn shared(dim: usize, cfg: &TqConfig) -> Result<Arc<Codec>> {
         let map = CODECS.get_or_init(|| Mutex::new(HashMap::new()));
         {
-            let guard = map.lock().map_err(|_| anyhow!("TurboQuant codec cache is poisoned"))?;
+            let guard = map
+                .lock()
+                .map_err(|_| anyhow!("TurboQuant codec cache is poisoned"))?;
             if let Some(c) = guard.get(&(dim, *cfg)) {
                 return Ok(c.clone());
             }
         }
         let built = Arc::new(Codec::new(dim, cfg)?);
-        let mut guard = map.lock().map_err(|_| anyhow!("TurboQuant codec cache is poisoned"))?;
+        let mut guard = map
+            .lock()
+            .map_err(|_| anyhow!("TurboQuant codec cache is poisoned"))?;
         guard.insert((dim, *cfg), built.clone());
         Ok(built)
     }
@@ -390,13 +423,19 @@ impl Codec {
             return;
         }
         let u: Vec<f64> = k64.iter().map(|x| x / n).collect();
-        let idx: Vec<u8> = matvec(&self.pi_k, &u, d).iter().map(|&t| level_of(&self.key_book.boundaries, t)).collect();
+        let idx: Vec<u8> = matvec(&self.pi_k, &u, d)
+            .iter()
+            .map(|&t| level_of(&self.key_book.boundaries, t))
+            .collect();
         out[0..4].copy_from_slice(&(n as f32).to_le_bytes());
         if self.cfg.key_mode == KeyMode::Mse {
             pack_into(&idx, self.cfg.key_bits, &mut out[4..]);
             return;
         }
-        let levels: Vec<f64> = idx.iter().map(|&i| self.key_book.centroids[i as usize]).collect();
+        let levels: Vec<f64> = idx
+            .iter()
+            .map(|&i| self.key_book.centroids[i as usize])
+            .collect();
         let x = matvec_t(&self.pi_k, &levels, d);
         let r: Vec<f64> = u.iter().zip(x.iter()).map(|(a, b)| a - b).collect();
         let mut g = 0.0f64;
@@ -404,7 +443,10 @@ impl Codec {
             g += v * v;
         }
         out[4..8].copy_from_slice(&(g.sqrt() as f32).to_le_bytes());
-        let signs: Vec<u8> = matvec(&self.s, &r, d).iter().map(|&t| if t >= 0.0 { 1u8 } else { 0u8 }).collect();
+        let signs: Vec<u8> = matvec(&self.s, &r, d)
+            .iter()
+            .map(|&t| if t >= 0.0 { 1u8 } else { 0u8 })
+            .collect();
         let nb = (d * self.key_code_bits as usize).div_ceil(8);
         pack_into(&idx, self.key_code_bits, &mut out[8..8 + nb]);
         pack_into(&signs, 1, &mut out[8 + nb..]);
@@ -426,7 +468,10 @@ impl Codec {
             return;
         }
         let u: Vec<f64> = v64.iter().map(|x| x / n).collect();
-        let idx: Vec<u8> = matvec(&self.pi_v, &u, d).iter().map(|&t| level_of(&self.value_book.boundaries, t)).collect();
+        let idx: Vec<u8> = matvec(&self.pi_v, &u, d)
+            .iter()
+            .map(|&t| level_of(&self.value_book.boundaries, t))
+            .collect();
         out[0..4].copy_from_slice(&(n as f32).to_le_bytes());
         pack_into(&idx, self.cfg.value_bits, &mut out[4..]);
     }
@@ -440,8 +485,15 @@ impl Codec {
         let prod = self.cfg.key_mode == KeyMode::Prod;
         let nb = (d * self.key_code_bits as usize).div_ceil(8);
         let start = if prod { 8 } else { 4 };
-        unpack_into(&rec[start..start + nb], self.key_code_bits as usize, &mut codes);
-        let levels: Vec<f64> = codes.iter().map(|&i| self.key_book.centroids[i as usize]).collect();
+        unpack_into(
+            &rec[start..start + nb],
+            self.key_code_bits as usize,
+            &mut codes,
+        );
+        let levels: Vec<f64> = codes
+            .iter()
+            .map(|&i| self.key_book.centroids[i as usize])
+            .collect();
         let mut x = matvec_t(&self.pi_k, &levels, d);
         if prod {
             let gamma = rd_f32(&rec[4..8]) as f64;
@@ -462,8 +514,14 @@ impl Codec {
         let n = rd_f32(rec) as f64;
         let mut codes = vec![0u8; d];
         unpack_into(&rec[4..], self.cfg.value_bits as usize, &mut codes);
-        let levels: Vec<f64> = codes.iter().map(|&i| self.value_book.centroids[i as usize]).collect();
-        matvec_t(&self.pi_v, &levels, d).iter().map(|v| v * n).collect()
+        let levels: Vec<f64> = codes
+            .iter()
+            .map(|&i| self.value_book.centroids[i as usize])
+            .collect();
+        matvec_t(&self.pi_v, &levels, d)
+            .iter()
+            .map(|v| v * n)
+            .collect()
     }
 
     // ---- attention (f32, O(d) per cached token)
@@ -509,7 +567,11 @@ impl Codec {
         }
         let gamma = rd_f32(&rec[4..8]);
         let nb = (d * self.key_code_bits as usize).div_ceil(8);
-        unpack_into(&rec[8..8 + nb], self.key_code_bits as usize, &mut codes[..d]);
+        unpack_into(
+            &rec[8..8 + nb],
+            self.key_code_bits as usize,
+            &mut codes[..d],
+        );
         for j in 0..d {
             s += self.key_c32[codes[j] as usize] * pq.rq[j];
         }
@@ -561,7 +623,13 @@ pub struct TqStore {
 impl TqStore {
     pub fn new(codec: Arc<Codec>, layers: usize, kv_heads: usize, ctx: usize) -> TqStore {
         let slots = layers * kv_heads * ctx;
-        TqStore { keys: vec![0u8; slots * codec.key_bytes], values: vec![0u8; slots * codec.value_bytes], codec, kv_heads, ctx }
+        TqStore {
+            keys: vec![0u8; slots * codec.key_bytes],
+            values: vec![0u8; slots * codec.value_bytes],
+            codec,
+            kv_heads,
+            ctx,
+        }
     }
 
     pub fn config(&self) -> TqConfig {
@@ -593,8 +661,10 @@ impl TqStore {
         debug_assert!(pos < self.ctx);
         let s = self.slot(l, hk, pos);
         let (kb, vb) = (self.codec.key_bytes, self.codec.value_bytes);
-        self.codec.encode_key(k, &mut self.keys[s * kb..(s + 1) * kb]);
-        self.codec.encode_value(v, &mut self.values[s * vb..(s + 1) * vb]);
+        self.codec
+            .encode_key(k, &mut self.keys[s * kb..(s + 1) * kb]);
+        self.codec
+            .encode_value(v, &mut self.values[s * vb..(s + 1) * vb]);
     }
 
     /// Attention for one query vector against the first `upto` tokens of (layer, kv head): softmax over `<q, key> * scale`, then
@@ -630,71 +700,43 @@ impl TqStore {
     }
 }
 
-// ------------------------------------------------------------------------------------------------------ turboquant crate KV store
+// ------------------------------------------------------------------------------------------------------ pure-Rust dynamic KV store
 
-/// Unit-normalize `src` into `f64` for `::turboquant::kv_cache::MultiHeadKVCache`, returning its original L2 norm.
-fn normalize_f32_to_unit_f64(src: &[f32]) -> (Vec<f64>, f32) {
-    let mut norm_sq = 0.0f64;
-    for &x in src {
-        let xd = x as f64;
-        norm_sq += xd * xd;
-    }
-    let norm = norm_sq.sqrt();
-    if norm <= 1e-12 || !norm.is_finite() {
-        let mut fallback = vec![0.0f64; src.len()];
-        if !fallback.is_empty() {
-            fallback[0] = 1.0;
-        }
-        return (fallback, 0.0);
-    }
-    let inv = 1.0 / norm;
-    let unit = src.iter().map(|&x| (x as f64) * inv).collect();
-    (unit, norm as f32)
-}
-
-/// Lazy, norm-tracked compressed KV cache backed directly by the external `turboquant` crate (`0.1.1`).
+/// Lazy, norm-tracked compressed KV cache backed by the pure-Rust TurboQuant [`Codec`].
 ///
-/// * Keys use `QuantStrategy::Prod` when configured (`key_mode == KeyMode::Prod && key_bits >= 2`) and `QuantStrategy::MSE` otherwise.
-/// * Values always use `QuantStrategy::MSE` with per-token L2 norms stored separately so arbitrary unnormalized vectors round-trip cleanly.
+/// * Keys use `KeyMode::Prod` when configured (`key_mode == KeyMode::Prod && key_bits >= 2`) and `KeyMode::Mse` otherwise.
+/// * Values always use `KeyMode::Mse` with per-token L2 norms stored inside each record so unnormalized vectors round-trip cleanly.
 pub struct CrateTqStore {
     cfg: TqConfig,
     kv_heads: usize,
     head_dim: usize,
-    layers: Vec<::turboquant::kv_cache::MultiHeadKVCache>,
-    k_norms: Vec<Vec<Vec<f32>>>,
-    v_norms: Vec<Vec<Vec<f32>>>,
+    codecs: Vec<Arc<Codec>>,
+    keys: Vec<Vec<Vec<u8>>>,
+    values: Vec<Vec<Vec<u8>>>,
+    tokens: Vec<usize>,
 }
 
 impl CrateTqStore {
     pub fn new(cfg: TqConfig, num_layers: usize, kv_heads: usize, head_dim: usize) -> Result<Self> {
         cfg.validate(head_dim)?;
         let effective_cfg = cfg.clamped();
-        let strategy = if effective_cfg.key_mode == KeyMode::Prod && effective_cfg.key_bits >= 2 {
-            ::turboquant::kv_cache::QuantStrategy::Prod
-        } else {
-            ::turboquant::kv_cache::QuantStrategy::MSE
-        };
-        let mut layers = Vec::with_capacity(num_layers);
+        let mut codecs = Vec::with_capacity(num_layers);
         for l in 0..num_layers {
-            let hc = ::turboquant::kv_cache::KVCacheConfig::new(head_dim)
-                .with_key_bits(effective_cfg.key_bits)
-                .with_value_bits(effective_cfg.value_bits)
-                .with_key_strategy(strategy)
-                .with_seed(effective_cfg.seed.wrapping_add((l as u64) * 100_000));
-            let mhc = ::turboquant::kv_cache::MultiHeadConfig::new(kv_heads, hc);
-            layers.push(
-                ::turboquant::kv_cache::MultiHeadKVCache::new(mhc)
-                    .map_err(|e| anyhow!("turboquant cache init failed at layer {l}: {e}"))?,
-            );
+            let layer_cfg = TqConfig {
+                seed: effective_cfg.seed.wrapping_add((l as u64) * 100_000),
+                ..effective_cfg
+            };
+            codecs.push(Codec::shared(head_dim, &layer_cfg)?);
         }
         let empty_heads = vec![Vec::new(); kv_heads];
         Ok(Self {
             cfg: effective_cfg,
             kv_heads,
             head_dim,
-            layers,
-            k_norms: vec![empty_heads.clone(); num_layers],
-            v_norms: vec![empty_heads; num_layers],
+            codecs,
+            keys: vec![empty_heads.clone(); num_layers],
+            values: vec![empty_heads; num_layers],
+            tokens: vec![0; num_layers],
         })
     }
 
@@ -702,55 +744,23 @@ impl CrateTqStore {
         self.cfg
     }
 
+    pub fn num_tokens(&self, layer: usize) -> usize {
+        self.tokens.get(layer).copied().unwrap_or(0)
+    }
+
     /// Rewind every layer cleanly if `Generator` rolled back `cache.n` to a cached prefix (`keep_tokens < current`).
     pub fn truncate(&mut self, keep_tokens: usize) -> Result<()> {
-        for (l, layer) in self.layers.iter_mut().enumerate() {
-            let cur = layer.num_tokens();
-            if keep_tokens >= cur {
+        for l in 0..self.codecs.len() {
+            if keep_tokens >= self.tokens[l] {
                 continue;
             }
-            if keep_tokens == 0 {
-                layer.clear();
-                for h in 0..self.kv_heads {
-                    self.k_norms[l][h].clear();
-                    self.v_norms[l][h].clear();
-                }
-                continue;
-            }
-            let keys_all = layer
-                .reconstruct_keys_all()
-                .map_err(|e| anyhow!("turboquant key reconstruct failed during prefix rewind: {e}"))?;
-            let vals_all = layer
-                .reconstruct_values_all()
-                .map_err(|e| anyhow!("turboquant value reconstruct failed during prefix rewind: {e}"))?;
-            let mut k_keep: Vec<Vec<Vec<f64>>> = Vec::with_capacity(self.kv_heads);
-            let mut v_keep: Vec<Vec<Vec<f64>>> = Vec::with_capacity(self.kv_heads);
+            let kb = self.codecs[l].key_bytes;
+            let vb = self.codecs[l].value_bytes;
             for h in 0..self.kv_heads {
-                k_keep.push(
-                    keys_all[h][..keep_tokens]
-                        .iter()
-                        .map(|row| {
-                            let f: Vec<f32> = row.iter().map(|&x| x as f32).collect();
-                            normalize_f32_to_unit_f64(&f).0
-                        })
-                        .collect(),
-                );
-                v_keep.push(
-                    vals_all[h][..keep_tokens]
-                        .iter()
-                        .map(|row| {
-                            let f: Vec<f32> = row.iter().map(|&x| x as f32).collect();
-                            normalize_f32_to_unit_f64(&f).0
-                        })
-                        .collect(),
-                );
-                self.k_norms[l][h].truncate(keep_tokens);
-                self.v_norms[l][h].truncate(keep_tokens);
+                self.keys[l][h].truncate(keep_tokens * kb);
+                self.values[l][h].truncate(keep_tokens * vb);
             }
-            layer.clear();
-            layer
-                .append_all(&k_keep, &v_keep)
-                .map_err(|e| anyhow!("turboquant rewind append failed: {e}"))?;
+            self.tokens[l] = keep_tokens;
         }
         Ok(())
     }
@@ -760,30 +770,34 @@ impl CrateTqStore {
     pub fn append_layer(&mut self, l: usize, kh: &[f32], vh: &[f32], n: usize) -> Result<()> {
         let hd = self.head_dim;
         let h = self.kv_heads;
-        let mut keys_batch: Vec<Vec<Vec<f64>>> = Vec::with_capacity(h);
-        let mut vals_batch: Vec<Vec<Vec<f64>>> = Vec::with_capacity(h);
+        let c = &self.codecs[l];
+        let kb = c.key_bytes;
+        let vb = c.value_bytes;
         for hh in 0..h {
-            let mut hk = Vec::with_capacity(n);
-            let mut hv = Vec::with_capacity(n);
+            let k_head = &mut self.keys[l][hh];
+            let v_head = &mut self.values[l][hh];
+            let k_start = k_head.len();
+            let v_start = v_head.len();
+            k_head.resize(k_start + n * kb, 0);
+            v_head.resize(v_start + n * vb, 0);
             for t in 0..n {
                 let off = (hh * n + t) * hd;
-                let (ku, kn) = normalize_f32_to_unit_f64(&kh[off..off + hd]);
-                let (vu, vn) = normalize_f32_to_unit_f64(&vh[off..off + hd]);
-                self.k_norms[l][hh].push(kn);
-                self.v_norms[l][hh].push(vn);
-                hk.push(ku);
-                hv.push(vu);
+                c.encode_key(
+                    &kh[off..off + hd],
+                    &mut k_head[k_start + t * kb..k_start + (t + 1) * kb],
+                );
+                c.encode_value(
+                    &vh[off..off + hd],
+                    &mut v_head[v_start + t * vb..v_start + (t + 1) * vb],
+                );
             }
-            keys_batch.push(hk);
-            vals_batch.push(hv);
         }
-        self.layers[l]
-            .append_all(&keys_batch, &vals_batch)
-            .map_err(|e| anyhow!("turboquant append_all failed at layer {l}: {e}"))?;
+        self.tokens[l] += n;
         Ok(())
     }
 
     /// Compute causal attention outputs for all queries `0..n` of `(layer l, head hh)`, writing into `ao` (`n * head_dim`).
+    #[allow(clippy::too_many_arguments)]
     pub fn attend_layer_head(
         &self,
         l: usize,
@@ -795,62 +809,56 @@ impl CrateTqStore {
         ao: &mut [f32],
     ) -> Result<()> {
         let hd = self.head_dim;
-        let head = self.layers[l]
-            .head(hh)
-            .ok_or_else(|| anyhow!("missing turboquant head {hh} at layer {l}"))?;
-        let vals = head
-            .reconstruct_values()
-            .map_err(|e| anyhow!("turboquant reconstruct_values failed: {e}"))?;
-        let kn = &self.k_norms[l][hh];
-        let vn = &self.v_norms[l][hh];
-        let scale64 = scale as f64;
+        let c = &self.codecs[l];
+        let kb = c.key_bytes;
+        let vb = c.value_bytes;
+        let k_head = &self.keys[l][hh];
+        let v_head = &self.values[l][hh];
+        let mut codes = vec![0u8; hd];
+        let mut acc = vec![0f32; hd];
+        let mut s = vec![0f32; start + n];
         for i in 0..n {
-            let q64: Vec<f64> = qh[i * hd..(i + 1) * hd].iter().map(|&x| x as f64).collect();
-            let raw_scores = head
-                .attention_scores(&q64)
-                .map_err(|e| anyhow!("turboquant attention_scores failed: {e}"))?;
+            let pq = c.prepare(&qh[i * hd..(i + 1) * hd]);
             let upto = start + i + 1;
-            let mut s = vec![0.0f64; upto];
-            let mut mx = f64::NEG_INFINITY;
+            let scores = &mut s[..upto];
+            let mut mx = f32::NEG_INFINITY;
             for j in 0..upto {
-                let sc = raw_scores[j] * (kn[j] as f64) * scale64;
-                s[j] = sc;
+                let rec = &k_head[j * kb..(j + 1) * kb];
+                let sc = c.score(&pq, rec, &mut codes) * scale;
+                scores[j] = sc;
                 if sc > mx {
                     mx = sc;
                 }
             }
-            let mut sum = 0.0f64;
-            for x in &mut s {
+            let mut sum = 0f32;
+            for x in scores.iter_mut() {
                 *x = (*x - mx).exp();
                 sum += *x;
             }
             let inv = if sum > 0.0 { 1.0 / sum } else { 0.0 };
-            let out = &mut ao[i * hd..(i + 1) * hd];
-            out.fill(0.0);
+            acc.fill(0.0);
             for j in 0..upto {
-                let w = s[j] * inv * (vn[j] as f64);
+                let w = scores[j] * inv;
                 if w == 0.0 {
                     continue;
                 }
-                let vj = &vals[j];
-                for dd in 0..hd {
-                    out[dd] += (w * vj[dd]) as f32;
-                }
+                let rec = &v_head[j * vb..(j + 1) * vb];
+                c.accumulate_value(w, rec, &mut codes, &mut acc);
             }
+            let out = &mut ao[i * hd..(i + 1) * hd];
+            out.fill(0.0);
+            c.finish_value(&acc, out);
         }
         Ok(())
     }
 
     pub fn bytes(&self) -> usize {
-        let q_bytes: usize = self.layers.iter().map(|l| l.stats().total_bytes).sum();
-        let norm_bytes: usize = self
-            .k_norms
+        self.keys
             .iter()
-            .chain(self.v_norms.iter())
+            .chain(self.values.iter())
             .flat_map(|heads| heads.iter())
-            .map(|v| v.len() * 4)
-            .sum();
-        q_bytes + norm_bytes
+            .map(|v| v.len())
+            .sum()
     }
 }
 
@@ -863,7 +871,11 @@ mod tests {
     const GOLDEN: &str = include_str!("../../../fixtures/turboquant_golden.json");
 
     fn f64s(v: &Value) -> Vec<f64> {
-        v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
     }
     fn f32s(v: &Value) -> Vec<f32> {
         f64s(v).iter().map(|&x| x as f32).collect()
@@ -874,7 +886,12 @@ mod tests {
     fn close(a: &[f64], b: &[f64], tol: f64, what: &str) {
         assert_eq!(a.len(), b.len(), "{what}: length");
         for i in 0..a.len() {
-            assert!((a[i] - b[i]).abs() <= tol, "{what}[{i}]: {} vs {} (tol {tol})", a[i], b[i]);
+            assert!(
+                (a[i] - b[i]).abs() <= tol,
+                "{what}[{i}]: {} vs {} (tol {tol})",
+                a[i],
+                b[i]
+            );
         }
     }
     fn checksum(m: &[f64], d: usize) -> f64 {
@@ -890,7 +907,12 @@ mod tests {
     #[test]
     fn rng_stream_matches_the_reference() {
         let g: Value = serde_json::from_str(GOLDEN).unwrap();
-        let want: Vec<u64> = g["rng_seed7_first_three_u64"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().parse().unwrap()).collect();
+        let want: Vec<u64> = g["rng_seed7_first_three_u64"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().parse().unwrap())
+            .collect();
         let mut r = Rng::new(7);
         assert_eq!(vec![r.next_u64(), r.next_u64(), r.next_u64()], want);
     }
@@ -904,7 +926,9 @@ mod tests {
         pack_into(&[2, 3], 2, &mut out);
         assert_eq!(out[0], 0b1011_0000);
         for bits in 1..=8u8 {
-            let idx: Vec<u8> = (0..61usize).map(|i| ((i * 37 + 11) % (1usize << bits)) as u8).collect();
+            let idx: Vec<u8> = (0..61usize)
+                .map(|i| ((i * 37 + 11) % (1usize << bits)) as u8)
+                .collect();
             let mut packed = vec![0u8; (idx.len() * bits as usize).div_ceil(8)];
             pack_into(&idx, bits, &mut packed);
             let mut back = vec![0u8; idx.len()];
@@ -933,28 +957,96 @@ mod tests {
         let g: Value = serde_json::from_str(GOLDEN).unwrap();
         for case in g["cases"].as_array().unwrap() {
             let dim = case["dim"].as_u64().unwrap() as usize;
-            let mode = if case["key_mode"].as_str().unwrap() == "prod" { KeyMode::Prod } else { KeyMode::Mse };
-            let cfg = TqConfig { key_bits: case["key_bits"].as_u64().unwrap() as u8, value_bits: case["value_bits"].as_u64().unwrap() as u8, key_mode: mode, seed: case["seed"].as_u64().unwrap() };
+            let mode = if case["key_mode"].as_str().unwrap() == "prod" {
+                KeyMode::Prod
+            } else {
+                KeyMode::Mse
+            };
+            let cfg = TqConfig {
+                key_bits: case["key_bits"].as_u64().unwrap() as u8,
+                value_bits: case["value_bits"].as_u64().unwrap() as u8,
+                key_mode: mode,
+                seed: case["seed"].as_u64().unwrap(),
+            };
             let name = format!("d={dim} {mode:?} k{}v{}", cfg.key_bits, cfg.value_bits);
             let c = Codec::new(dim, &cfg).unwrap();
             // codebooks and matrices
-            close(&c.key_book.centroids, &f64s(&case["key_codebook"]), 1e-9, &format!("{name} key codebook"));
-            close(&c.value_book.centroids, &f64s(&case["value_codebook"]), 1e-9, &format!("{name} value codebook"));
-            close(&c.pi_k[0..dim], &f64s(&case["key_rotation_row0"]), 1e-9, &format!("{name} rotation row 0"));
-            assert!((checksum(&c.pi_k, dim) - case["key_rotation_checksum"].as_f64().unwrap()).abs() < 1e-7, "{name} rotation checksum");
-            assert!((checksum(&c.pi_v, dim) - case["value_rotation_checksum"].as_f64().unwrap()).abs() < 1e-7, "{name} value rotation checksum");
+            close(
+                &c.key_book.centroids,
+                &f64s(&case["key_codebook"]),
+                1e-9,
+                &format!("{name} key codebook"),
+            );
+            close(
+                &c.value_book.centroids,
+                &f64s(&case["value_codebook"]),
+                1e-9,
+                &format!("{name} value codebook"),
+            );
+            close(
+                &c.pi_k[0..dim],
+                &f64s(&case["key_rotation_row0"]),
+                1e-9,
+                &format!("{name} rotation row 0"),
+            );
+            assert!(
+                (checksum(&c.pi_k, dim) - case["key_rotation_checksum"].as_f64().unwrap()).abs()
+                    < 1e-7,
+                "{name} rotation checksum"
+            );
+            assert!(
+                (checksum(&c.pi_v, dim) - case["value_rotation_checksum"].as_f64().unwrap()).abs()
+                    < 1e-7,
+                "{name} value rotation checksum"
+            );
             if mode == KeyMode::Prod {
-                close(&c.s[0..dim], &f64s(&case["qjl_row0"]), 1e-9, &format!("{name} qjl row 0"));
-                assert!((checksum(&c.s, dim) - case["qjl_checksum"].as_f64().unwrap()).abs() < 1e-7, "{name} qjl checksum");
+                close(
+                    &c.s[0..dim],
+                    &f64s(&case["qjl_row0"]),
+                    1e-9,
+                    &format!("{name} qjl row 0"),
+                );
+                assert!(
+                    (checksum(&c.s, dim) - case["qjl_checksum"].as_f64().unwrap()).abs() < 1e-7,
+                    "{name} qjl checksum"
+                );
             }
-            assert_eq!(c.key_bytes, case["key_record_bytes"].as_u64().unwrap() as usize, "{name} key record size");
-            assert_eq!(c.value_bytes, case["value_record_bytes"].as_u64().unwrap() as usize, "{name} value record size");
+            assert_eq!(
+                c.key_bytes,
+                case["key_record_bytes"].as_u64().unwrap() as usize,
+                "{name} key record size"
+            );
+            assert_eq!(
+                c.value_bytes,
+                case["value_record_bytes"].as_u64().unwrap() as usize,
+                "{name} value record size"
+            );
             // bytes: exact
             let keys: Vec<Vec<f32>> = case["keys"].as_array().unwrap().iter().map(f32s).collect();
-            let values: Vec<Vec<f32>> = case["values"].as_array().unwrap().iter().map(f32s).collect();
-            let queries: Vec<Vec<f32>> = case["queries"].as_array().unwrap().iter().map(f32s).collect();
-            let want_k: Vec<String> = case["key_records_hex"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
-            let want_v: Vec<String> = case["value_records_hex"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+            let values: Vec<Vec<f32>> = case["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(f32s)
+                .collect();
+            let queries: Vec<Vec<f32>> = case["queries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(f32s)
+                .collect();
+            let want_k: Vec<String> = case["key_records_hex"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect();
+            let want_v: Vec<String> = case["value_records_hex"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect();
             let mut krec: Vec<Vec<u8>> = Vec::new();
             let mut vrec: Vec<Vec<u8>> = Vec::new();
             for (i, k) in keys.iter().enumerate() {
@@ -971,18 +1063,36 @@ mod tests {
             }
             // decoding (f64 path)
             for (i, r) in krec.iter().enumerate() {
-                close(&c.decode_key_f64(r), &f64s(&case["keys_decoded"][i]), 1e-9, &format!("{name} key {i} decode"));
+                close(
+                    &c.decode_key_f64(r),
+                    &f64s(&case["keys_decoded"][i]),
+                    1e-9,
+                    &format!("{name} key {i} decode"),
+                );
             }
             for (i, r) in vrec.iter().enumerate() {
-                close(&c.decode_value_f64(r), &f64s(&case["values_decoded"][i]), 1e-9, &format!("{name} value {i} decode"));
+                close(
+                    &c.decode_value_f64(r),
+                    &f64s(&case["values_decoded"][i]),
+                    1e-9,
+                    &format!("{name} value {i} decode"),
+                );
             }
             // scoring and attention (f32 hot path, so a looser tolerance)
             let scale = case["attention_scale"].as_f64().unwrap() as f32;
             let mut store = TqStore::new(Codec::shared(dim, &cfg).unwrap(), 1, 1, keys.len());
             for j in 0..keys.len() {
                 store.put(0, 0, j, &keys[j], &values[j]);
-                assert_eq!(hex(store.key_record(0, 0, j)), want_k[j], "{name} stored key {j}");
-                assert_eq!(hex(store.value_record(0, 0, j)), want_v[j], "{name} stored value {j}");
+                assert_eq!(
+                    hex(store.key_record(0, 0, j)),
+                    want_k[j],
+                    "{name} stored key {j}"
+                );
+                assert_eq!(
+                    hex(store.value_record(0, 0, j)),
+                    want_v[j],
+                    "{name} stored value {j}"
+                );
             }
             for (qi, q) in queries.iter().enumerate() {
                 let want_s = f64s(&case["scores"][qi]);
@@ -990,13 +1100,22 @@ mod tests {
                 let mut codes = vec![0u8; dim];
                 for (ki, r) in krec.iter().enumerate() {
                     let got = c.score(&pq, r, &mut codes) as f64;
-                    assert!((got - want_s[ki]).abs() <= 2e-4 * (1.0 + want_s[ki].abs()), "{name} score q{qi} k{ki}: {got} vs {}", want_s[ki]);
+                    assert!(
+                        (got - want_s[ki]).abs() <= 2e-4 * (1.0 + want_s[ki].abs()),
+                        "{name} score q{qi} k{ki}: {got} vs {}",
+                        want_s[ki]
+                    );
                 }
                 let want_o = f64s(&case["attention"][qi]);
                 let mut out = vec![0f32; dim];
                 store.attend(0, 0, q, keys.len(), scale, &mut out);
                 for j in 0..dim {
-                    assert!((out[j] as f64 - want_o[j]).abs() <= 3e-4 * (1.0 + want_o[j].abs()), "{name} attention q{qi}[{j}]: {} vs {}", out[j], want_o[j]);
+                    assert!(
+                        (out[j] as f64 - want_o[j]).abs() <= 3e-4 * (1.0 + want_o[j].abs()),
+                        "{name} attention q{qi}[{j}]: {} vs {}",
+                        out[j],
+                        want_o[j]
+                    );
                 }
             }
         }
@@ -1006,7 +1125,10 @@ mod tests {
     fn memory_accounting_includes_every_norm() {
         let cfg = TqConfig::new(4, 4);
         assert_eq!(record_bytes(64, &cfg), (36, 36));
-        let prod = TqConfig { key_mode: KeyMode::Prod, ..cfg };
+        let prod = TqConfig {
+            key_mode: KeyMode::Prod,
+            ..cfg
+        };
         assert_eq!(record_bytes(64, &prod), (40, 36));
         assert_eq!(kv_bytes(6, 6, 512, 64, None), 6 * 6 * 512 * 64 * 8);
         assert_eq!(kv_bytes(6, 6, 512, 64, Some(&cfg)), 6 * 6 * 512 * 72);
@@ -1017,7 +1139,12 @@ mod tests {
         assert!(TqConfig::new(4, 4).validate(64).is_ok());
         assert!(TqConfig::new(0, 4).validate(64).is_err());
         assert!(TqConfig::new(4, 9).validate(64).is_err());
-        assert!(TqConfig { key_mode: KeyMode::Prod, ..TqConfig::new(1, 4) }.validate(64).is_err());
+        assert!(TqConfig {
+            key_mode: KeyMode::Prod,
+            ..TqConfig::new(1, 4)
+        }
+        .validate(64)
+        .is_err());
         assert!(TqConfig::new(4, 4).validate(2).is_err());
         assert_eq!(TqConfig::new(0, 12).clamped().key_bits, 1);
         assert_eq!(TqConfig::new(0, 12).clamped().value_bits, 8);
@@ -1057,11 +1184,18 @@ mod tests {
         store.append_layer(0, &kh, &vh, n).unwrap();
         let q: Vec<f32> = (0..n * hd).map(|_| rng.normal() as f32).collect();
         let mut out_q = vec![0.0f32; n * hd];
-        store.attend_layer_head(0, 0, &q, 0, n, 1.0 / (hd as f32).sqrt(), &mut out_q).unwrap();
+        store
+            .attend_layer_head(0, 0, &q, 0, n, 1.0 / (hd as f32).sqrt(), &mut out_q)
+            .unwrap();
         assert!(out_q.iter().all(|x| x.is_finite()));
         let dense_bytes = 2 * n * hd * 4 * 2;
-        assert!(store.bytes() < dense_bytes, "expected compressed {} < dense {}", store.bytes(), dense_bytes);
+        assert!(
+            store.bytes() < dense_bytes,
+            "expected compressed {} < dense {}",
+            store.bytes(),
+            dense_bytes
+        );
         store.truncate(3).unwrap();
-        assert_eq!(store.layers[0].num_tokens(), 3);
+        assert_eq!(store.num_tokens(0), 3);
     }
 }

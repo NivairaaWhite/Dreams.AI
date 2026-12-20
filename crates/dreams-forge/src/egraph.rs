@@ -30,7 +30,11 @@ impl Expr {
             Expr::Mul(a, b) => a.eval(vars) * b.eval(vars),
             Expr::Div(a, b) => {
                 let d = b.eval(vars);
-                if d.abs() < 1e-12 { 0.0 } else { a.eval(vars) / d }
+                if d.abs() < 1e-12 {
+                    0.0
+                } else {
+                    a.eval(vars) / d
+                }
             }
             Expr::Max(a, b) => a.eval(vars).max(b.eval(vars)),
             Expr::Min(a, b) => a.eval(vars).min(b.eval(vars)),
@@ -113,7 +117,9 @@ pub struct Toolbox {
 
 impl Toolbox {
     pub fn new(workspace: &Path) -> Self {
-        Self { dir: workspace.join("state").join("tools") }
+        Self {
+            dir: workspace.join("state").join("tools"),
+        }
     }
 
     pub fn list(&self) -> Vec<ForgedTool> {
@@ -121,7 +127,9 @@ impl Toolbox {
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
             for e in rd.flatten() {
                 if e.path().extension().and_then(|s| s.to_str()) == Some("json") {
-                    if let Ok(t) = fsx::read_json(&e.path()).and_then(|v| Ok(serde_json::from_value::<ForgedTool>(v)?)) {
+                    if let Ok(t) = fsx::read_json(&e.path())
+                        .and_then(|v| Ok(serde_json::from_value::<ForgedTool>(v)?))
+                    {
                         out.push(t);
                     }
                 }
@@ -132,7 +140,12 @@ impl Toolbox {
     }
 
     /// Synthesize an arithmetic expression fitting `(inputs, output)` examples, validate on held-out split, and persist.
-    pub fn forge(&self, name: &str, description: &str, examples: &[(Vec<f64>, f64)]) -> Result<ForgedTool> {
+    pub fn forge(
+        &self,
+        name: &str,
+        description: &str,
+        examples: &[(Vec<f64>, f64)],
+    ) -> Result<ForgedTool> {
         if examples.len() < 2 {
             bail!("need at least 2 examples to forge and validate tool '{name}'");
         }
@@ -161,7 +174,10 @@ impl Toolbox {
         }
 
         let mse = |e: &Expr, data: &[(Vec<f64>, f64)]| -> f64 {
-            data.iter().map(|(x, y)| (e.eval(x) - y).powi(2)).sum::<f64>() / data.len() as f64
+            data.iter()
+                .map(|(x, y)| (e.eval(x) - y).powi(2))
+                .sum::<f64>()
+                / data.len() as f64
         };
 
         let mut best = cands[0].clone();
@@ -186,7 +202,11 @@ impl Toolbox {
             validated: val_err < 1e-6,
         };
         std::fs::create_dir_all(&self.dir)?;
-        fsx::write_json(&self.dir.join(format!("{name}.json")), &serde_json::to_value(&tool)?, true)?;
+        fsx::write_json(
+            &self.dir.join(format!("{name}.json")),
+            &serde_json::to_value(&tool)?,
+            true,
+        )?;
         Ok(tool)
     }
 
@@ -208,7 +228,10 @@ impl Toolbox {
     }
 
     pub fn summary(&self) -> BTreeMap<String, String> {
-        self.list().into_iter().map(|t| (t.name, t.expr.display())).collect()
+        self.list()
+            .into_iter()
+            .map(|t| (t.name, t.expr.display()))
+            .collect()
     }
 }
 

@@ -1,8 +1,7 @@
 //! dreams-core: the numeric heart of Dreams.
 //!
 //! * [`tensor`]    f32 matmul kernels (rayon-parallel), RMSNorm, RoPE helpers
-//! * [`model`]     a Llama-style decoder-only transformer (RMSNorm, RoPE, SwiGLU, optional mixture of experts)
-//!                 with a hand-written, gradient-checked backward pass
+//! * [`model`]     a Llama-style decoder-only transformer (RMSNorm, RoPE, SwiGLU, optional mixture of experts) with a hand-written, gradient-checked backward pass
 //! * [`optim`]     AdamW with global-norm clipping and a cosine schedule, exact state save/restore
 //! * [`tokenizer`] byte-level BPE trained from scratch, plus the chat template and loss masks
 //! * [`generate`]  KV-cache decoding, sampling, and the constraint hook used for grammar-constrained decoding

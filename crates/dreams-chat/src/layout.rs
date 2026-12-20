@@ -44,12 +44,27 @@ impl Layout {
             state: cfg.path("state"),
             logs: cfg.path("logs"),
             run: cfg.path("run"),
-            tokenizer_override: cfg.raw("tokenizer.path").and_then(|v| v.as_str()).map(|p| if Path::new(p).is_absolute() { PathBuf::from(p) } else { cfg.workspace.join(p) }),
+            tokenizer_override: cfg.raw("tokenizer.path").and_then(|v| v.as_str()).map(|p| {
+                if Path::new(p).is_absolute() {
+                    PathBuf::from(p)
+                } else {
+                    cfg.workspace.join(p)
+                }
+            }),
         }
     }
 
     pub fn ensure(&self) -> Result<()> {
-        for d in [&self.workspace, &self.data, &self.models, &self.weights_dir(), &self.sessions_dir(), &self.logs, &self.run, &self.shards_dir()] {
+        for d in [
+            &self.workspace,
+            &self.data,
+            &self.models,
+            &self.weights_dir(),
+            &self.sessions_dir(),
+            &self.logs,
+            &self.run,
+            &self.shards_dir(),
+        ] {
             std::fs::create_dir_all(d)?;
         }
         Ok(())
@@ -63,7 +78,9 @@ impl Layout {
     }
 
     pub fn tokenizer_path(&self) -> PathBuf {
-        self.tokenizer_override.clone().unwrap_or_else(|| self.models.join("tokenizer.json"))
+        self.tokenizer_override
+            .clone()
+            .unwrap_or_else(|| self.models.join("tokenizer.json"))
     }
     pub fn weights_dir(&self) -> PathBuf {
         self.models.join("weights")
@@ -90,12 +107,15 @@ impl Layout {
         self.logs.join("train.jsonl")
     }
     pub fn new_weights_path(&self, kind: &str, step: usize) -> PathBuf {
-        self.weights_dir().join(format!("{kind}-{}-s{step:07}.npz", timestamp()))
+        self.weights_dir()
+            .join(format!("{kind}-{}-s{step:07}.npz", timestamp()))
     }
 
     /// The live-model pointer, or None when nothing has been trained yet.
     pub fn current(&self) -> Option<Value> {
-        fsx::read_json(&self.current_pointer()).ok().filter(|v| v.is_object())
+        fsx::read_json(&self.current_pointer())
+            .ok()
+            .filter(|v| v.is_object())
     }
 
     pub fn current_weights(&self) -> Option<PathBuf> {
@@ -121,14 +141,17 @@ impl Layout {
         if let Ok(rd) = std::fs::read_dir(self.weights_dir()) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.ends_with(".npz") && !name.starts_with('.') && name.split('-').next() == Some(kind) {
+                if name.ends_with(".npz")
+                    && !name.starts_with('.')
+                    && name.split('-').next() == Some(kind)
+                {
                     if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                         out.push((m, e.path()));
                     }
                 }
             }
         }
-        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.sort_by_key(|b| std::cmp::Reverse(b.0));
         out.into_iter().map(|x| x.1).collect()
     }
 
@@ -137,15 +160,25 @@ impl Layout {
         let live = self.current_weights();
         let mut items: Vec<(Option<f64>, std::time::SystemTime, PathBuf)> = Vec::new();
         for p in self.versions(kind) {
-            let modified = p.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            let modified = p
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
             let val_loss = dreams_core::model::Model::load(&p)
                 .ok()
-                .and_then(|(_, meta)| meta["val_loss"].as_f64().or_else(|| meta["val_nll"].as_f64()));
+                .and_then(|(_, meta)| {
+                    meta["val_loss"]
+                        .as_f64()
+                        .or_else(|| meta["val_nll"].as_f64())
+                });
             items.push((val_loss, modified, p));
         }
         // Best accuracy (lowest val_loss) first; ties / missing val_loss break by newest timestamp.
         items.sort_by(|a, b| match (a.0, b.0) {
-            (Some(va), Some(vb)) => va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)),
+            (Some(va), Some(vb)) => va
+                .partial_cmp(&vb)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(b.1.cmp(&a.1)),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => b.1.cmp(&a.1),
@@ -173,13 +206,23 @@ mod tests {
         l.ensure().unwrap();
         assert!(l.current().is_none());
         for i in 0..4 {
-            std::fs::write(l.weights_dir().join(format!("train-2026010{i}-000000-s000000{i}.npz")), b"x").unwrap();
+            std::fs::write(
+                l.weights_dir()
+                    .join(format!("train-2026010{i}-000000-s000000{i}.npz")),
+                b"x",
+            )
+            .unwrap();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let live = l.weights_dir().join("train-20260100-000000-s0000000.npz"); // the OLDEST file is the live one
-        l.set_current(&live, json!({"step": 0, "val_loss": 3.5})).unwrap();
+        l.set_current(&live, json!({"step": 0, "val_loss": 3.5}))
+            .unwrap();
         assert_eq!(l.current_weights().unwrap(), live);
-        assert_eq!(l.prune("train", 1), 2, "keeps the newest and the live model");
+        assert_eq!(
+            l.prune("train", 1),
+            2,
+            "keeps the newest and the live model"
+        );
         assert!(live.exists());
         assert_eq!(l.current().unwrap()["val_loss"], 3.5);
         let _ = std::fs::remove_dir_all(&d);

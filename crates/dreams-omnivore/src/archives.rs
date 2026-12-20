@@ -29,7 +29,11 @@ pub fn strip_xml_text(xml: &str) -> String {
             if c == '>' {
                 in_tag = false;
                 let low = tag.to_ascii_lowercase();
-                if low.starts_with("/w:p") || low.starts_with("/text:p") || low.starts_with("w:br") || low.starts_with("text:line-break") {
+                if low.starts_with("/w:p")
+                    || low.starts_with("/text:p")
+                    || low.starts_with("w:br")
+                    || low.starts_with("text:line-break")
+                {
                     if !out.ends_with('\n') {
                         out.push('\n');
                     }
@@ -62,14 +66,21 @@ pub fn strip_xml_text(xml: &str) -> String {
         .to_string()
 }
 
-fn expand_office_zip<R: Read + std::io::Seek>(label: &str, reader: R, out: &mut Vec<ExtractedEntry>, notes: &mut Vec<String>) {
+fn expand_office_zip<R: Read + std::io::Seek>(
+    label: &str,
+    reader: R,
+    out: &mut Vec<ExtractedEntry>,
+    notes: &mut Vec<String>,
+) {
     let Ok(mut archive) = ZipArchive::new(reader) else {
         notes.push(format!("{label}: unreadable office archive"));
         return;
     };
     let mut doc_parts = Vec::new();
     for i in 0..archive.len() {
-        let Ok(mut file) = archive.by_index(i) else { continue };
+        let Ok(mut file) = archive.by_index(i) else {
+            continue;
+        };
         if file.is_dir() {
             continue;
         }
@@ -97,9 +108,14 @@ fn expand_office_zip<R: Read + std::io::Seek>(label: &str, reader: R, out: &mut 
     }
     if !doc_parts.is_empty() {
         let joined = doc_parts.join("\n\n");
-        out.push(ExtractedEntry { label: format!("{label}::document.txt"), bytes: joined.into_bytes() });
+        out.push(ExtractedEntry {
+            label: format!("{label}::document.txt"),
+            bytes: joined.into_bytes(),
+        });
     } else {
-        notes.push(format!("{label}: office archive contained no readable text nodes"));
+        notes.push(format!(
+            "{label}: office archive contained no readable text nodes"
+        ));
     }
 }
 
@@ -133,7 +149,12 @@ pub fn expand_path(path: &Path) -> (Vec<ExtractedEntry>, Vec<String>) {
     }
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         match std::fs::File::open(path) {
-            Ok(f) => expand_tar_reader(&label, GzDecoder::new(BufReader::new(f)), &mut out, &mut notes),
+            Ok(f) => expand_tar_reader(
+                &label,
+                GzDecoder::new(BufReader::new(f)),
+                &mut out,
+                &mut notes,
+            ),
             Err(e) => notes.push(format!("{label}: open failed: {e}")),
         }
         return (out, notes);
@@ -155,7 +176,12 @@ pub fn expand_bytes(label: &str, bytes: Vec<u8>) -> (Vec<ExtractedEntry>, Vec<St
     (out, notes)
 }
 
-fn expand_zip_reader<R: Read + std::io::Seek>(label: &str, reader: R, out: &mut Vec<ExtractedEntry>, notes: &mut Vec<String>) {
+fn expand_zip_reader<R: Read + std::io::Seek>(
+    label: &str,
+    reader: R,
+    out: &mut Vec<ExtractedEntry>,
+    notes: &mut Vec<String>,
+) {
     match ZipArchive::new(reader) {
         Ok(mut archive) => {
             for i in 0..archive.len() {
@@ -170,7 +196,9 @@ fn expand_zip_reader<R: Read + std::io::Seek>(label: &str, reader: R, out: &mut 
                             Ok(_) => expand_rec(&child_label, buf, out, notes),
                             Err(e) => {
                                 if !buf.is_empty() {
-                                    notes.push(format!("{child_label}: partial zip read salvaged ({e})"));
+                                    notes.push(format!(
+                                        "{child_label}: partial zip read salvaged ({e})"
+                                    ));
                                     expand_rec(&child_label, buf, out, notes);
                                 } else {
                                     notes.push(format!("{child_label}: zip read failed: {e}"));
@@ -186,7 +214,12 @@ fn expand_zip_reader<R: Read + std::io::Seek>(label: &str, reader: R, out: &mut 
     }
 }
 
-fn expand_tar_reader<R: Read>(label: &str, reader: R, out: &mut Vec<ExtractedEntry>, notes: &mut Vec<String>) {
+fn expand_tar_reader<R: Read>(
+    label: &str,
+    reader: R,
+    out: &mut Vec<ExtractedEntry>,
+    notes: &mut Vec<String>,
+) {
     let mut archive = Archive::new(reader);
     match archive.entries() {
         Ok(entries) => {
@@ -196,7 +229,10 @@ fn expand_tar_reader<R: Read>(label: &str, reader: R, out: &mut Vec<ExtractedEnt
                         if !e.header().entry_type().is_file() {
                             continue;
                         }
-                        let path_str = e.path().map(|p| p.display().to_string()).unwrap_or_else(|_| "entry".into());
+                        let path_str = e
+                            .path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|_| "entry".into());
                         let child_label = format!("{label}::{path_str}");
                         let mut buf = Vec::new();
                         if let Err(err) = e.read_to_end(&mut buf) {
@@ -227,16 +263,22 @@ fn expand_rec(label: &str, bytes: Vec<u8>, out: &mut Vec<ExtractedEntry>, notes:
                     notes.push(format!("{label}: gzip failed: {e}"));
                     return;
                 }
-                notes.push(format!("{label}: truncated gzip salvaged ({} bytes)", buf.len()));
+                notes.push(format!(
+                    "{label}: truncated gzip salvaged ({} bytes)",
+                    buf.len()
+                ));
             }
             let inner_label = label.strip_suffix(".gz").unwrap_or(label);
-            let inner_label = if inner_label.ends_with(".tgz") {
-                format!("{}.tar", &inner_label[..inner_label.len() - 4])
+            let inner_label = if let Some(stem) = inner_label.strip_suffix(".tgz") {
+                format!("{stem}.tar")
             } else {
                 inner_label.to_string()
             };
             expand_rec(&inner_label, buf, out, notes);
         }
-        _ => out.push(ExtractedEntry { label: label.to_string(), bytes }),
+        _ => out.push(ExtractedEntry {
+            label: label.to_string(),
+            bytes,
+        }),
     }
 }

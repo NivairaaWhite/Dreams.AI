@@ -36,19 +36,45 @@ pub struct AdamW {
 impl AdamW {
     /// Weight decay applies to matrices only (arrays with at least two dimensions), never to norm gains.
     pub fn new(shapes: &[Vec<usize>], b1: f64, b2: f64, eps: f64, weight_decay: f64) -> AdamW {
-        let zeros: Vec<Vec<f32>> = shapes.iter().map(|s| vec![0f32; s.iter().product()]).collect();
-        AdamW { b1, b2, eps, wd: weight_decay, t: 0, shapes: shapes.to_vec(), decay: shapes.iter().map(|s| s.len() >= 2).collect(), m: zeros.clone(), v: zeros }
+        let zeros: Vec<Vec<f32>> = shapes
+            .iter()
+            .map(|s| vec![0f32; s.iter().product()])
+            .collect();
+        AdamW {
+            b1,
+            b2,
+            eps,
+            wd: weight_decay,
+            t: 0,
+            shapes: shapes.to_vec(),
+            decay: shapes.iter().map(|s| s.len() >= 2).collect(),
+            m: zeros.clone(),
+            v: zeros,
+        }
     }
 
     pub fn norm(grads: &[Vec<f32>]) -> f64 {
-        grads.iter().map(|g| g.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>()).sum::<f64>().sqrt()
+        grads
+            .iter()
+            .map(|g| g.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>())
+            .sum::<f64>()
+            .sqrt()
     }
 
     /// One update in place. A non-finite gradient skips the step entirely.
-    pub fn step(&mut self, params: &mut [Vec<f32>], grads: &[Vec<f32>], lr: f64, clip: Option<f64>) -> StepInfo {
+    pub fn step(
+        &mut self,
+        params: &mut [Vec<f32>],
+        grads: &[Vec<f32>],
+        lr: f64,
+        clip: Option<f64>,
+    ) -> StepInfo {
         let gn = AdamW::norm(grads);
         if !gn.is_finite() {
-            return StepInfo { grad_norm: gn, applied: false };
+            return StepInfo {
+                grad_norm: gn,
+                applied: false,
+            };
         }
         let mut scale = 1f32;
         if let Some(c) = clip {
@@ -59,7 +85,13 @@ impl AdamW {
         self.t += 1;
         let bc1 = (1.0 - self.b1.powi(self.t as i32)) as f32;
         let bc2 = (1.0 - self.b2.powi(self.t as i32)) as f32;
-        let (b1, b2, eps, wd, lr) = (self.b1 as f32, self.b2 as f32, self.eps as f32, self.wd as f32, lr as f32);
+        let (b1, b2, eps, wd, lr) = (
+            self.b1 as f32,
+            self.b2 as f32,
+            self.eps as f32,
+            self.wd as f32,
+            lr as f32,
+        );
         params
             .par_iter_mut()
             .zip(grads.par_iter())
@@ -78,31 +110,55 @@ impl AdamW {
                     p[i] -= lr * upd;
                 }
             });
-        StepInfo { grad_norm: gn, applied: true }
+        StepInfo {
+            grad_norm: gn,
+            applied: true,
+        }
     }
 
     // ---- state ----------------------------------------------------------------------------------------------
     pub fn state_arrays(&self, names: &[String], prefix: &str) -> Vec<(String, Npy)> {
         let mut out = Vec::with_capacity(names.len() * 2 + 1);
         for (i, n) in names.iter().enumerate() {
-            out.push((format!("{prefix}.m.{n}"), Npy::f32(self.shapes[i].clone(), self.m[i].clone())));
+            out.push((
+                format!("{prefix}.m.{n}"),
+                Npy::f32(self.shapes[i].clone(), self.m[i].clone()),
+            ));
         }
         for (i, n) in names.iter().enumerate() {
-            out.push((format!("{prefix}.v.{n}"), Npy::f32(self.shapes[i].clone(), self.v[i].clone())));
+            out.push((
+                format!("{prefix}.v.{n}"),
+                Npy::f32(self.shapes[i].clone(), self.v[i].clone()),
+            ));
         }
-        out.push((format!("{prefix}.t"), Npy::i64(vec![1], vec![self.t as i64])));
+        out.push((
+            format!("{prefix}.t"),
+            Npy::i64(vec![1], vec![self.t as i64]),
+        ));
         out
     }
 
     /// Restore from arrays written by [`state_arrays`]. Returns Ok(false) (and changes nothing) if anything is missing or mis-sized.
-    pub fn load_state(&mut self, names: &[String], arrays: &HashMap<String, Npy>, prefix: &str) -> Result<bool> {
+    pub fn load_state(
+        &mut self,
+        names: &[String],
+        arrays: &HashMap<String, Npy>,
+        prefix: &str,
+    ) -> Result<bool> {
         if names.len() != self.m.len() {
-            bail!("optimizer state does not match the model ({} vs {} parameters)", names.len(), self.m.len());
+            bail!(
+                "optimizer state does not match the model ({} vs {} parameters)",
+                names.len(),
+                self.m.len()
+            );
         }
         let mut m = Vec::new();
         let mut v = Vec::new();
         for (i, n) in names.iter().enumerate() {
-            match (arrays.get(&format!("{prefix}.m.{n}")), arrays.get(&format!("{prefix}.v.{n}"))) {
+            match (
+                arrays.get(&format!("{prefix}.m.{n}")),
+                arrays.get(&format!("{prefix}.v.{n}")),
+            ) {
                 (Some(a), Some(b)) if a.len() == self.m[i].len() && b.len() == self.v[i].len() => {
                     m.push(a.to_f32());
                     v.push(b.to_f32());
@@ -110,8 +166,12 @@ impl AdamW {
                 _ => return Ok(false),
             }
         }
-        let Some(t) = arrays.get(&format!("{prefix}.t")) else { return Ok(false) };
-        let Some(&t0) = t.to_i64().first() else { return Ok(false) };
+        let Some(t) = arrays.get(&format!("{prefix}.t")) else {
+            return Ok(false);
+        };
+        let Some(&t0) = t.to_i64().first() else {
+            return Ok(false);
+        };
         self.m = m;
         self.v = v;
         self.t = t0.max(0) as u64;

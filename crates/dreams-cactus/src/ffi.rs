@@ -11,16 +11,44 @@ pub type CactusLoadFn = unsafe extern "C" fn(*const u8, u64) -> c_int;
 pub type CactusModelsFn = unsafe extern "C" fn() -> c_int;
 pub type CactusLastErrorFn = unsafe extern "C" fn() -> *const c_char;
 pub type CactusInitFn = unsafe extern "C" fn(*const c_char, *const c_char, *const c_char) -> c_int;
-pub type CactusRenderFn = unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *mut c_char, c_int) -> c_int;
-pub type CactusCompleteFn = unsafe extern "C" fn(*const c_char, *const c_float, c_int, c_int, *mut c_char, c_int) -> c_int;
-pub type CactusSetAudioFn = unsafe extern "C" fn(*const c_char, *const c_char, c_int) -> c_void_dummy;
+pub type CactusRenderFn =
+    unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *mut c_char, c_int) -> c_int;
+pub type CactusCompleteFn =
+    unsafe extern "C" fn(*const c_char, *const c_float, c_int, c_int, *mut c_char, c_int) -> c_int;
+pub type CactusSetAudioFn =
+    unsafe extern "C" fn(*const c_char, *const c_char, c_int) -> c_void_dummy;
 pub type CactusSetThreadsFn = unsafe extern "C" fn(c_int);
 pub type CactusResetFn = unsafe extern "C" fn();
-pub type CactusEmbedFn = unsafe extern "C" fn(*const c_char, *const c_float, c_int, *mut c_float, c_int) -> c_int;
-pub type CactusTranscribeFn = unsafe extern "C" fn(*const c_float, c_int, *const c_char, *const c_char, c_int, *mut c_char, c_int) -> c_int;
-pub type CactusStreamProcessFn = unsafe extern "C" fn(*const c_float, c_int, *const c_char, *const c_char, *mut c_char, c_int) -> c_int;
+pub type CactusEmbedFn =
+    unsafe extern "C" fn(*const c_char, *const c_float, c_int, *mut c_float, c_int) -> c_int;
+pub type CactusTranscribeFn = unsafe extern "C" fn(
+    *const c_float,
+    c_int,
+    *const c_char,
+    *const c_char,
+    c_int,
+    *mut c_char,
+    c_int,
+) -> c_int;
+pub type CactusStreamProcessFn = unsafe extern "C" fn(
+    *const c_float,
+    c_int,
+    *const c_char,
+    *const c_char,
+    *mut c_char,
+    c_int,
+) -> c_int;
 pub type CactusStreamStopFn = unsafe extern "C" fn(*mut c_char, c_int) -> c_int;
-pub type CactusDescribeFn = unsafe extern "C" fn(*const u8, c_int, c_int, *const c_char, *const c_char, *const c_char, *mut c_char, c_int) -> c_int;
+pub type CactusDescribeFn = unsafe extern "C" fn(
+    *const u8,
+    c_int,
+    c_int,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_char,
+    c_int,
+) -> c_int;
 
 #[allow(non_camel_case_types)]
 pub type c_void_dummy = ();
@@ -128,7 +156,8 @@ unsafe impl Sync for CactusLib {}
 impl CactusLib {
     pub fn open(path: &Path) -> Result<Self> {
         unsafe {
-            let lib = Library::new(path).with_context(|| format!("loading Cactus library from {}", path.display()))?;
+            let lib = Library::new(path)
+                .with_context(|| format!("loading Cactus library from {}", path.display()))?;
             let load: Symbol<CactusLoadFn> = lib.get(b"cactus_load\0")?;
             let models: Symbol<CactusModelsFn> = lib.get(b"cactus_models\0")?;
             let last_error: Symbol<CactusLastErrorFn> = lib.get(b"cactus_last_error\0")?;
@@ -140,8 +169,10 @@ impl CactusLib {
             let reset: Symbol<CactusResetFn> = lib.get(b"cactus_reset\0")?;
             let embed: Symbol<CactusEmbedFn> = lib.get(b"cactus_embed\0")?;
             let transcribe: Symbol<CactusTranscribeFn> = lib.get(b"cactus_transcribe\0")?;
-            let stream_process: Symbol<CactusStreamProcessFn> = lib.get(b"cactus_stream_transcribe_process\0")?;
-            let stream_stop: Symbol<CactusStreamStopFn> = lib.get(b"cactus_stream_transcribe_stop\0")?;
+            let stream_process: Symbol<CactusStreamProcessFn> =
+                lib.get(b"cactus_stream_transcribe_process\0")?;
+            let stream_stop: Symbol<CactusStreamStopFn> =
+                lib.get(b"cactus_stream_transcribe_stop\0")?;
             let describe: Symbol<CactusDescribeFn> = lib.get(b"cactus_describe\0")?;
             let out = CactusLib {
                 load: *load,
@@ -177,11 +208,15 @@ impl CactusLib {
     }
 
     pub fn load_weights(&self, path: &Path) -> Result<()> {
-        let mut guard = self.loaded_weights.lock().map_err(|_| anyhow!("lock poisoned"))?;
+        let mut guard = self
+            .loaded_weights
+            .lock()
+            .map_err(|_| anyhow!("lock poisoned"))?;
         if guard.as_deref() == Some(path) {
             return Ok(());
         }
-        let data = std::fs::read(path).with_context(|| format!("reading weights {}", path.display()))?;
+        let data =
+            std::fs::read(path).with_context(|| format!("reading weights {}", path.display()))?;
         let rc = unsafe { (self.load)(data.as_ptr(), data.len() as u64) };
         if rc < 0 {
             *guard = None;
@@ -203,18 +238,34 @@ impl CactusLib {
         unsafe { (self.reset)() }
     }
 
-    pub fn init(&self, system: &str, tools_json: &str, tool_index_path: Option<&str>) -> Result<()> {
+    pub fn init(
+        &self,
+        system: &str,
+        tools_json: &str,
+        tool_index_path: Option<&str>,
+    ) -> Result<()> {
         let s = CString::new(system)?;
         let t = CString::new(tools_json)?;
         let idx = tool_index_path.map(CString::new).transpose()?;
-        let rc = unsafe { (self.init)(s.as_ptr(), t.as_ptr(), idx.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())) };
+        let rc = unsafe {
+            (self.init)(
+                s.as_ptr(),
+                t.as_ptr(),
+                idx.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+            )
+        };
         if rc < 0 {
             bail!("cactus_init failed: {}", self.last_error_str());
         }
         Ok(())
     }
 
-    pub fn set_audio_options(&self, language: Option<&str>, keywords: Option<&str>, word_timestamps: bool) -> Result<()> {
+    pub fn set_audio_options(
+        &self,
+        language: Option<&str>,
+        keywords: Option<&str>,
+        word_timestamps: bool,
+    ) -> Result<()> {
         let l = language.map(CString::new).transpose()?;
         let k = keywords.map(CString::new).transpose()?;
         unsafe {
@@ -227,14 +278,29 @@ impl CactusLib {
         Ok(())
     }
 
-    pub fn complete(&self, prompt: &str, audio: Option<&[f32]>, max_new_tokens: usize, buf_size: usize) -> Result<String> {
+    pub fn complete(
+        &self,
+        prompt: &str,
+        audio: Option<&[f32]>,
+        max_new_tokens: usize,
+        buf_size: usize,
+    ) -> Result<String> {
         let p = CString::new(prompt)?;
         let mut buf = vec![0u8; buf_size.max(65536)];
         let (aptr, alen) = match audio {
             Some(a) => (a.as_ptr(), a.len() as c_int),
             None => (std::ptr::null(), 0),
         };
-        let rc = unsafe { (self.complete)(p.as_ptr(), aptr, alen, max_new_tokens as c_int, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+        let rc = unsafe {
+            (self.complete)(
+                p.as_ptr(),
+                aptr,
+                alen,
+                max_new_tokens as c_int,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as c_int,
+            )
+        };
         if rc < 0 {
             bail!("cactus_complete failed: {}", self.last_error_str());
         }
@@ -242,7 +308,13 @@ impl CactusLib {
         Ok(String::from_utf8_lossy(&buf[..nul]).into_owned())
     }
 
-    pub fn transcribe(&self, samples: &[f32], language: Option<&str>, keywords: Option<&str>, word_timestamps: bool) -> Result<String> {
+    pub fn transcribe(
+        &self,
+        samples: &[f32],
+        language: Option<&str>,
+        keywords: Option<&str>,
+        word_timestamps: bool,
+    ) -> Result<String> {
         let l = language.map(CString::new).transpose()?;
         let k = keywords.map(CString::new).transpose()?;
         let cap = ((samples.len() / 16_000).max(16)) * 4096;
@@ -265,7 +337,12 @@ impl CactusLib {
         Ok(String::from_utf8_lossy(&buf[..nul]).into_owned())
     }
 
-    pub fn stream_transcribe_process(&self, samples: &[f32], language: Option<&str>, keywords: Option<&str>) -> Result<String> {
+    pub fn stream_transcribe_process(
+        &self,
+        samples: &[f32],
+        language: Option<&str>,
+        keywords: Option<&str>,
+    ) -> Result<String> {
         let l = language.map(CString::new).transpose()?;
         let k = keywords.map(CString::new).transpose()?;
         let cap = ((samples.len() / 16_000).max(16)) * 4096;
@@ -281,7 +358,10 @@ impl CactusLib {
             )
         };
         if rc < 0 {
-            bail!("cactus_stream_transcribe_process failed: {}", self.last_error_str());
+            bail!(
+                "cactus_stream_transcribe_process failed: {}",
+                self.last_error_str()
+            );
         }
         let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
         Ok(String::from_utf8_lossy(&buf[..nul]).into_owned())
@@ -291,15 +371,31 @@ impl CactusLib {
         let mut buf = vec![0u8; 1 << 18];
         let rc = unsafe { (self.stream_stop)(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
         if rc < 0 {
-            bail!("cactus_stream_transcribe_stop failed: {}", self.last_error_str());
+            bail!(
+                "cactus_stream_transcribe_stop failed: {}",
+                self.last_error_str()
+            );
         }
         let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
         Ok(String::from_utf8_lossy(&buf[..nul]).into_owned())
     }
 
-    pub fn describe_rgb(&self, rgb: &[u8], width: usize, height: usize, options_json: &str, language: Option<&str>, keywords: Option<&str>) -> Result<String> {
+    pub fn describe_rgb(
+        &self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        options_json: &str,
+        language: Option<&str>,
+        keywords: Option<&str>,
+    ) -> Result<String> {
         if rgb.len() != width * height * 3 {
-            bail!("RGB buffer length {} does not match {}x{}x3", rgb.len(), width, height);
+            bail!(
+                "RGB buffer length {} does not match {}x{}x3",
+                rgb.len(),
+                width,
+                height
+            );
         }
         let opts = CString::new(options_json)?;
         let l = language.map(CString::new).transpose()?;
@@ -350,13 +446,25 @@ impl CactusLib {
         let mut cap = 65536usize;
         loop {
             let mut buf = vec![0u8; cap];
-            let rc = unsafe { (self.render)(s.as_ptr(), t.as_ptr(), c.as_ptr(), buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+            let rc = unsafe {
+                (self.render)(
+                    s.as_ptr(),
+                    t.as_ptr(),
+                    c.as_ptr(),
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len() as c_int,
+                )
+            };
             if rc >= 0 {
                 let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
                 return Ok(String::from_utf8_lossy(&buf[..nul]).into_owned());
             }
             let err = self.last_error_str();
-            if let Some(bytes) = err.split_whitespace().find_map(|w| w.parse::<usize>().ok()).filter(|_| err.contains("bytes needed")) {
+            if let Some(bytes) = err
+                .split_whitespace()
+                .find_map(|w| w.parse::<usize>().ok())
+                .filter(|_| err.contains("bytes needed"))
+            {
                 cap = bytes + 64;
             } else {
                 bail!("cactus_render failed: {err}");

@@ -16,7 +16,11 @@ pub struct UniversalDigest {
 
 fn ext_lower(label: &str) -> String {
     let clean = label.rsplit("::").next().unwrap_or(label);
-    clean.rsplit('.').next().map(|s| s.to_ascii_lowercase()).unwrap_or_default()
+    clean
+        .rsplit('.')
+        .next()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// Carve printable UTF-8 strings from arbitrary binary bytes.
@@ -31,7 +35,9 @@ pub fn carve_strings(bytes: &[u8], min_len: usize, max_chars: usize) -> Vec<Stri
             if cur.len() >= min_len {
                 if let Ok(s) = std::str::from_utf8(&cur) {
                     let t = s.trim();
-                    if t.len() >= min_len && !t.chars().all(|c| c == t.chars().next().unwrap_or(' ')) {
+                    if t.len() >= min_len
+                        && !t.chars().all(|c| c == t.chars().next().unwrap_or(' '))
+                    {
                         total_chars += t.len();
                         out.push(t.to_string());
                         if total_chars >= max_chars {
@@ -55,7 +61,11 @@ pub fn carve_strings(bytes: &[u8], min_len: usize, max_chars: usize) -> Vec<Stri
 }
 
 fn hex_slice(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+    bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn byte_profile(bytes: &[u8]) -> Value {
@@ -63,7 +73,10 @@ fn byte_profile(bytes: &[u8]) -> Value {
         return json!({"bytes": 0, "entropy": 0.0});
     }
     let sample = &bytes[..bytes.len().min(512 * 1024)];
-    let ascii = sample.iter().filter(|b| b.is_ascii_graphic() || b.is_ascii_whitespace()).count();
+    let ascii = sample
+        .iter()
+        .filter(|b| b.is_ascii_graphic() || b.is_ascii_whitespace())
+        .count();
     let zeros = sample.iter().filter(|&&b| b == 0).count();
     let mut sorted = sample[..sample.len().min(4096)].to_vec();
     sorted.sort_unstable();
@@ -108,7 +121,10 @@ fn parse_binary_stl(bytes: &[u8]) -> Option<Value> {
     if 84 + tri_count * 50 != bytes.len() {
         return None;
     }
-    let header = String::from_utf8_lossy(&bytes[..80]).trim_end_matches('\0').trim().to_string();
+    let header = String::from_utf8_lossy(&bytes[..80])
+        .trim_end_matches('\0')
+        .trim()
+        .to_string();
     let mut min_v = [f32::INFINITY; 3];
     let mut max_v = [f32::NEG_INFINITY; 3];
     for t in 0..tri_count.min(200_000) {
@@ -116,7 +132,8 @@ fn parse_binary_stl(bytes: &[u8]) -> Option<Value> {
         for v in 0..3 {
             let off = base + 12 + v * 12;
             for axis in 0..3 {
-                let val = f32::from_le_bytes(bytes[off + axis * 4..off + axis * 4 + 4].try_into().ok()?);
+                let val =
+                    f32::from_le_bytes(bytes[off + axis * 4..off + axis * 4 + 4].try_into().ok()?);
                 if val.is_finite() {
                     min_v[axis] = min_v[axis].min(val);
                     max_v[axis] = max_v[axis].max(val);
@@ -131,7 +148,9 @@ fn parse_image_dims(bytes: &[u8], ext: &str) -> Option<Value> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 26 {
         let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
         let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-        return Some(json!({"format": "png", "width": w, "height": h, "bit_depth": bytes[24], "color_type": bytes[25]}));
+        return Some(
+            json!({"format": "png", "width": w, "height": h, "bit_depth": bytes[24], "color_type": bytes[25]}),
+        );
     }
     if (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) && bytes.len() >= 10 {
         let w = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -167,7 +186,22 @@ fn parse_image_dims(bytes: &[u8], ext: &str) -> Option<Value> {
     if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(json!({"format": "webp"}));
     }
-    if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tiff" | "tif" | "tga" | "heic" | "avif" | "ico" | "ppm") {
+    if matches!(
+        ext,
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "tiff"
+            | "tif"
+            | "tga"
+            | "heic"
+            | "avif"
+            | "ico"
+            | "ppm"
+    ) {
         return Some(json!({"format": ext}));
     }
     None
@@ -178,7 +212,9 @@ fn parse_media_container(bytes: &[u8], ext: &str) -> Option<Value> {
         let sr = u32::from_le_bytes(bytes[24..28].try_into().ok()?);
         let ch = u16::from_le_bytes([bytes[22], bytes[23]]);
         let bps = u16::from_le_bytes([bytes[34], bytes[35]]);
-        return Some(json!({"container": "wav", "sample_rate": sr, "channels": ch, "bits_per_sample": bps}));
+        return Some(
+            json!({"container": "wav", "sample_rate": sr, "channels": ch, "bits_per_sample": bps}),
+        );
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         let brand = String::from_utf8_lossy(&bytes[8..12]).to_string();
@@ -201,7 +237,9 @@ fn parse_media_container(bytes: &[u8], ext: &str) -> Option<Value> {
     if bytes.starts_with(b"OggS") {
         return Some(json!({"container": "ogg"}));
     }
-    if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0 && ext == "mp3") {
+    if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0 && ext == "mp3")
+    {
         return Some(json!({"container": "mp3"}));
     }
     if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
@@ -222,52 +260,124 @@ pub fn digest_universal(label: &str, bytes: &[u8]) -> UniversalDigest {
 
     // 1. 3D Assets
     if let Some(glb) = parse_glb(bytes) {
-        let txt = format!("[3D Asset glTF-Binary] source={label} sha256={hash}\nprofile={profile}\nglb={glb}");
-        return UniversalDigest { category: "3d".into(), format: "glb".into(), summary_text: txt, metadata: json!({"profile": profile, "glb": glb}) };
+        let txt = format!(
+            "[3D Asset glTF-Binary] source={label} sha256={hash}\nprofile={profile}\nglb={glb}"
+        );
+        return UniversalDigest {
+            category: "3d".into(),
+            format: "glb".into(),
+            summary_text: txt,
+            metadata: json!({"profile": profile, "glb": glb}),
+        };
     }
     if let Some(stl) = parse_binary_stl(bytes) {
-        let txt = format!("[3D Asset Binary-STL] source={label} sha256={hash}\nprofile={profile}\nstl={stl}");
-        return UniversalDigest { category: "3d".into(), format: "stl".into(), summary_text: txt, metadata: json!({"profile": profile, "stl": stl}) };
+        let txt = format!(
+            "[3D Asset Binary-STL] source={label} sha256={hash}\nprofile={profile}\nstl={stl}"
+        );
+        return UniversalDigest {
+            category: "3d".into(),
+            format: "stl".into(),
+            summary_text: txt,
+            metadata: json!({"profile": profile, "stl": stl}),
+        };
     }
-    if matches!(ext.as_str(), "fbx" | "blend" | "usdz" | "3ds" | "dae" | "ply" | "obj" | "stl" | "gltf" | "step" | "igs" | "iges" | "abc") || bytes.starts_with(b"Kaydara FBX") || bytes.starts_with(b"BLENDER") {
+    if matches!(
+        ext.as_str(),
+        "fbx"
+            | "blend"
+            | "usdz"
+            | "3ds"
+            | "dae"
+            | "ply"
+            | "obj"
+            | "stl"
+            | "gltf"
+            | "step"
+            | "igs"
+            | "iges"
+            | "abc"
+    ) || bytes.starts_with(b"Kaydara FBX")
+        || bytes.starts_with(b"BLENDER")
+    {
         let meta = json!({"ext": ext, "profile": profile, "carved_symbols": &strings[..strings.len().min(64)]});
         let txt = format!("[3D Asset {ext}] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: "3d".into(), format: ext, summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: "3d".into(),
+            format: ext,
+            summary_text: txt,
+            metadata: meta,
+        };
     }
 
     // 2. Photos / Images
     if let Some(img) = parse_image_dims(bytes, &ext) {
         let meta = json!({"image": img, "profile": profile, "carved_metadata": &strings[..strings.len().min(48)]});
         let txt = format!("[Image/Photo] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: "image".into(), format: img["format"].as_str().unwrap_or(&ext).to_string(), summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: "image".into(),
+            format: img["format"].as_str().unwrap_or(&ext).to_string(),
+            summary_text: txt,
+            metadata: meta,
+        };
     }
 
     // 3. Video & Audio
     if let Some(media) = parse_media_container(bytes, &ext) {
-        let is_video = matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "3gp")
-            || matches!(media["container"].as_str(), Some("ebml_mkv_webm" | "avi"));
+        let is_video = matches!(
+            ext.as_str(),
+            "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "3gp"
+        ) || matches!(media["container"].as_str(), Some("ebml_mkv_webm" | "avi"));
         let cat = if is_video { "video" } else { "audio" };
         let meta = json!({"media": media, "ext": ext, "profile": profile, "carved_metadata": &strings[..strings.len().min(64)]});
         let txt = format!("[{cat} media] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: cat.into(), format: media["container"].as_str().unwrap_or(&ext).to_string(), summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: cat.into(),
+            format: media["container"].as_str().unwrap_or(&ext).to_string(),
+            summary_text: txt,
+            metadata: meta,
+        };
     }
-    if matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "flv" | "wmv") {
+    if matches!(
+        ext.as_str(),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "flv" | "wmv"
+    ) {
         let meta = json!({"ext": ext, "profile": profile, "carved_metadata": &strings[..strings.len().min(64)]});
         let txt = format!("[video media] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: "video".into(), format: ext, summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: "video".into(),
+            format: ext,
+            summary_text: txt,
+            metadata: meta,
+        };
     }
-    if matches!(ext.as_str(), "wav" | "mp3" | "flac" | "ogg" | "opus" | "aac" | "m4a" | "wma") {
+    if matches!(
+        ext.as_str(),
+        "wav" | "mp3" | "flac" | "ogg" | "opus" | "aac" | "m4a" | "wma"
+    ) {
         let meta = json!({"ext": ext, "profile": profile, "carved_metadata": &strings[..strings.len().min(64)]});
         let txt = format!("[audio media] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: "audio".into(), format: ext, summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: "audio".into(),
+            format: ext,
+            summary_text: txt,
+            metadata: meta,
+        };
     }
 
     // 4. Documents (PDF, etc.)
     if bytes.starts_with(b"%PDF-") || ext == "pdf" {
-        let ver = bytes.get(5..8).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let ver = bytes
+            .get(5..8)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_default();
         let meta = json!({"pdf_version": ver, "profile": profile, "carved_text": &strings[..strings.len().min(128)]});
         let txt = format!("[PDF Document] source={label} sha256={hash}\n{meta}");
-        return UniversalDigest { category: "document".into(), format: "pdf".into(), summary_text: txt, metadata: meta };
+        return UniversalDigest {
+            category: "document".into(),
+            format: "pdf".into(),
+            summary_text: txt,
+            metadata: meta,
+        };
     }
 
     // 5. Universal Fallback for ANY unknown, proprietary, binary, or future format
@@ -276,7 +386,11 @@ pub fn digest_universal(label: &str, bytes: &[u8]) -> UniversalDigest {
     let mid_hex = hex_slice(&bytes[mid_start..(mid_start + 32).min(bytes.len())]);
     let tail_start = bytes.len().saturating_sub(32);
     let tail_hex = hex_slice(&bytes[tail_start..]);
-    let fmt = if ext.is_empty() { "unknown_binary".to_string() } else { ext };
+    let fmt = if ext.is_empty() {
+        "unknown_binary".to_string()
+    } else {
+        ext
+    };
     let meta = json!({
         "format": fmt,
         "profile": profile,
@@ -286,7 +400,12 @@ pub fn digest_universal(label: &str, bytes: &[u8]) -> UniversalDigest {
         "carved_strings": &strings[..strings.len().min(96)],
     });
     let txt = format!("[Universal Binary Digest] source={label} sha256={hash}\n{meta}");
-    UniversalDigest { category: "universal".into(), format: fmt, summary_text: txt, metadata: meta }
+    UniversalDigest {
+        category: "universal".into(),
+        format: fmt,
+        summary_text: txt,
+        metadata: meta,
+    }
 }
 
 #[cfg(test)]

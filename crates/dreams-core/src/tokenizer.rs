@@ -138,7 +138,11 @@ pub struct Tokenizer {
 }
 
 impl Tokenizer {
-    pub fn new(merges: Vec<(u32, u32)>, specials: Vec<String>, max_piece_bytes: usize) -> Result<Tokenizer> {
+    pub fn new(
+        merges: Vec<(u32, u32)>,
+        specials: Vec<String>,
+        max_piece_bytes: usize,
+    ) -> Result<Tokenizer> {
         let uniq: HashSet<&String> = specials.iter().collect();
         if uniq.len() != specials.len() {
             bail!("duplicate special tokens");
@@ -155,9 +159,26 @@ impl Tokenizer {
             v.extend_from_slice(&vb[b as usize]);
             vb.push(v);
         }
-        let ranks = merges.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
-        let special_ids = specials.iter().enumerate().map(|(i, s)| (s.clone(), i as u32)).collect();
-        Ok(Tokenizer { offset: specials.len(), specials, merges, max_piece_bytes, ranks, special_ids, vb, cache: Mutex::new(HashMap::new()) })
+        let ranks = merges
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| (m, i as u32))
+            .collect();
+        let special_ids = specials
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i as u32))
+            .collect();
+        Ok(Tokenizer {
+            offset: specials.len(),
+            specials,
+            merges,
+            max_piece_bytes,
+            ranks,
+            special_ids,
+            vb,
+            cache: Mutex::new(HashMap::new()),
+        })
     }
 
     pub fn vocab_size(&self) -> usize {
@@ -172,7 +193,12 @@ impl Tokenizer {
 
     // ---- encode ------------------------------------------------------------------------------------------------------
     fn bpe_piece(&self, piece: &str) -> Vec<u32> {
-        if let Some(hit) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(piece) {
+        if let Some(hit) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(piece)
+        {
             return hit.clone();
         }
         let mut out: Vec<u32> = Vec::new();
@@ -182,7 +208,7 @@ impl Tokenizer {
                 let mut best: Option<(u32, u32, u32)> = None;
                 for w in ids.windows(2) {
                     if let Some(&r) = self.ranks.get(&(w[0], w[1])) {
-                        if best.map_or(true, |(br, _, _)| r < br) {
+                        if best.is_none_or(|(br, _, _)| r < br) {
                             best = Some((r, w[0], w[1]));
                         }
                     }
@@ -253,11 +279,23 @@ impl Tokenizer {
             bail!("not a Dreams tokenizer file");
         }
         if d["pretokenizer"] != PRETOKENIZER_NAME {
-            bail!("tokenizer was built with pre-tokenizer '{}', this build has '{}'", d["pretokenizer"], PRETOKENIZER_NAME);
+            bail!(
+                "tokenizer was built with pre-tokenizer '{}', this build has '{}'",
+                d["pretokenizer"],
+                PRETOKENIZER_NAME
+            );
         }
-        let specials: Vec<String> = d["specials"].as_array().ok_or_else(|| anyhow!("tokenizer has no specials list"))?.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect();
+        let specials: Vec<String> = d["specials"]
+            .as_array()
+            .ok_or_else(|| anyhow!("tokenizer has no specials list"))?
+            .iter()
+            .map(|v| v.as_str().unwrap_or("").to_string())
+            .collect();
         let mut merges = Vec::new();
-        for m in d["merges"].as_array().ok_or_else(|| anyhow!("tokenizer has no merges list"))? {
+        for m in d["merges"]
+            .as_array()
+            .ok_or_else(|| anyhow!("tokenizer has no merges list"))?
+        {
             let a = m[0].as_u64().ok_or_else(|| anyhow!("bad merge entry"))? as u32;
             let b = m[1].as_u64().ok_or_else(|| anyhow!("bad merge entry"))? as u32;
             merges.push((a, b));
@@ -287,18 +325,32 @@ impl Tokenizer {
             h.update(b.to_le_bytes());
         }
         h.update((self.max_piece_bytes as u64).to_le_bytes());
-        h.finalize().iter().take(5).map(|b| format!("{b:02x}")).collect()
+        h.finalize()
+            .iter()
+            .take(5)
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     // ---- training ----------------------------------------------------------------------------------------------------
-    pub fn train<I, S>(texts: I, vocab_size: usize, specials: &[String], min_frequency: usize, max_piece_bytes: usize, progress: &mut dyn FnMut(usize, usize)) -> Result<Tokenizer>
+    pub fn train<I, S>(
+        texts: I,
+        vocab_size: usize,
+        specials: &[String],
+        min_frequency: usize,
+        max_piece_bytes: usize,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<Tokenizer>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
         let n_merges = vocab_size as i64 - specials.len() as i64 - 256;
         if n_merges < 0 {
-            bail!("vocab_size {vocab_size} is smaller than specials+256 ({})", specials.len() + 256);
+            bail!(
+                "vocab_size {vocab_size} is smaller than specials+256 ({})",
+                specials.len() + 256
+            );
         }
         let n_merges = n_merges as usize;
         let mpb = max_piece_bytes.max(1);
@@ -316,7 +368,10 @@ impl Tokenizer {
         }
         let mut entries: Vec<(Vec<u8>, u64)> = counts.into_iter().collect();
         entries.sort();
-        let mut words: Vec<Vec<u32>> = entries.iter().map(|(b, _)| b.iter().map(|&x| x as u32).collect()).collect();
+        let mut words: Vec<Vec<u32>> = entries
+            .iter()
+            .map(|(b, _)| b.iter().map(|&x| x as u32).collect())
+            .collect();
         let freqs: Vec<i64> = entries.iter().map(|(_, c)| *c as i64).collect();
         drop(entries);
 
@@ -330,12 +385,15 @@ impl Tokenizer {
             }
         }
         // max-heap on (count, smallest pair): the same order as Python's min-heap of (-count, pair)
-        let mut heap: BinaryHeap<(i64, Reverse<(u32, u32)>)> = pair_counts.iter().map(|(&p, &c)| (c, Reverse(p))).collect();
+        let mut heap: BinaryHeap<(i64, Reverse<(u32, u32)>)> =
+            pair_counts.iter().map(|(&p, &c)| (c, Reverse(p))).collect();
         let mut merges: Vec<(u32, u32)> = Vec::new();
         let mut next_id = 256u32;
         let floor = min_frequency.max(1) as i64;
         while merges.len() < n_merges {
-            let Some((c, Reverse(pair))) = heap.pop() else { break };
+            let Some((c, Reverse(pair))) = heap.pop() else {
+                break;
+            };
             let cur = pair_counts.get(&pair).copied().unwrap_or(0);
             if cur != c {
                 if cur > 0 {
@@ -350,7 +408,10 @@ impl Tokenizer {
             let new_id = next_id;
             next_id += 1;
             merges.push(pair);
-            let mut wis: Vec<usize> = pair_words.remove(&pair).map(|s| s.into_iter().collect()).unwrap_or_default();
+            let mut wis: Vec<usize> = pair_words
+                .remove(&pair)
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default();
             wis.sort_unstable();
             let mut touched: Vec<(u32, u32)> = Vec::new();
             for wi in wis {
@@ -383,7 +444,7 @@ impl Tokenizer {
                     }
                 }
             }
-            if merges.len() % 200 == 0 {
+            if merges.len().is_multiple_of(200) {
                 progress(merges.len(), n_merges);
             }
         }
@@ -400,7 +461,9 @@ pub struct StreamDecoder {
 
 impl StreamDecoder {
     pub fn new() -> StreamDecoder {
-        StreamDecoder { pending: Vec::new() }
+        StreamDecoder {
+            pending: Vec::new(),
+        }
     }
 
     pub fn feed(&mut self, tok: &Tokenizer, ids: &[u32]) -> String {
@@ -417,7 +480,9 @@ impl StreamDecoder {
     fn drain(&mut self, fin: bool) -> String {
         let mut out = String::new();
         loop {
-            let status = std::str::from_utf8(&self.pending).map(|_| ()).map_err(|e| (e.valid_up_to(), e.error_len()));
+            let status = std::str::from_utf8(&self.pending)
+                .map(|_| ())
+                .map_err(|e| (e.valid_up_to(), e.error_len()));
             match status {
                 Ok(()) => {
                     out.push_str(&String::from_utf8_lossy(&self.pending));
@@ -451,12 +516,18 @@ impl StreamDecoder {
 /// vocab ~ 2*sqrt(bytes) rounded to a power of two, with a small floor and no artificial upper cap (+ specials).
 pub fn derive_vocab_size(corpus_bytes: usize, n_specials: usize) -> (usize, String) {
     if corpus_bytes == 0 {
-        return (512 + n_specials, "empty corpus: base vocabulary".to_string());
+        return (
+            512 + n_specials,
+            "empty corpus: base vocabulary".to_string(),
+        );
     }
     let raw = 2.0 * (corpus_bytes as f64).sqrt();
     let p = raw.max(1.0).log2().round_ties_even() as u32;
     let v = (1usize << p).max(512);
-    (v + n_specials, format!("2*sqrt({corpus_bytes} bytes) = {raw:.0} -> {v} (+{n_specials} special)"))
+    (
+        v + n_specials,
+        format!("2*sqrt({corpus_bytes} bytes) = {raw:.0} -> {v} (+{n_specials} special)"),
+    )
 }
 
 // ====================================================================================================================
@@ -488,7 +559,13 @@ impl Default for TemplateCfg {
 
 impl TemplateCfg {
     pub fn special_tokens(&self) -> Vec<String> {
-        let mut base = vec![self.pad_token.clone(), self.system_token.clone(), self.user_token.clone(), self.assistant_token.clone(), self.end_token.clone()];
+        let mut base = vec![
+            self.pad_token.clone(),
+            self.system_token.clone(),
+            self.user_token.clone(),
+            self.assistant_token.clone(),
+            self.end_token.clone(),
+        ];
         for x in &self.extra_tokens {
             if !base.contains(x) {
                 base.push(x.clone());
@@ -506,7 +583,10 @@ pub struct Msg {
 
 impl Msg {
     pub fn new(role: &str, content: &str) -> Msg {
-        Msg { role: role.to_string(), content: content.to_string() }
+        Msg {
+            role: role.to_string(),
+            content: content.to_string(),
+        }
     }
 }
 
@@ -577,7 +657,9 @@ impl ChatTemplate {
     }
 
     pub fn header(&self, system: Option<&str>, limit: usize) -> Window {
-        let Some(sys) = system.filter(|s| !s.is_empty()) else { return (Vec::new(), Vec::new()) };
+        let Some(sys) = system.filter(|s| !s.is_empty()) else {
+            return (Vec::new(), Vec::new());
+        };
         let mut body = self.tok.encode(sys);
         body.truncate(limit.saturating_sub(2));
         let mut ids = vec![self.sys_id];
@@ -591,7 +673,11 @@ impl ChatTemplate {
     /// kept; the oldest turns are dropped first.
     pub fn prompt_ids(&self, system: Option<&str>, turns: &[Msg], max_len: usize) -> Vec<u32> {
         let (head, _) = self.header(system, max_len / 2);
-        let pieces: Vec<Vec<u32>> = turns.iter().filter(|t| !t.content.is_empty()).map(|t| self.turn(&t.role, &t.content).0).collect();
+        let pieces: Vec<Vec<u32>> = turns
+            .iter()
+            .filter(|t| !t.content.is_empty())
+            .map(|t| self.turn(&t.role, &t.content).0)
+            .collect();
         let budget = max_len as i64 - head.len() as i64 - 1;
         let mut kept: Vec<Vec<u32>> = Vec::new();
         let mut used = 0i64;
@@ -599,7 +685,11 @@ impl ChatTemplate {
             if used + p.len() as i64 > budget {
                 if kept.is_empty() {
                     // even the newest turn is too long: keep its tail
-                    let tail: Vec<u32> = if budget > 1 { p[p.len().saturating_sub((budget - 1) as usize)..].to_vec() } else { Vec::new() };
+                    let tail: Vec<u32> = if budget > 1 {
+                        p[p.len().saturating_sub((budget - 1) as usize)..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
                     if tail.is_empty() {
                         kept.push(Vec::new());
                     } else {
@@ -673,7 +763,11 @@ impl ChatTemplate {
             }
             let used: usize = pending.iter().map(|p| p.0.len()).sum();
             if used + ids.len() > room && !pending.is_empty() {
-                let carry = if pending.last().map(|p| p.2 == "user").unwrap_or(false) { pending.pop() } else { None }; // do not strand a question from its answer
+                let carry = if pending.last().map(|p| p.2 == "user").unwrap_or(false) {
+                    pending.pop()
+                } else {
+                    None
+                }; // do not strand a question from its answer
                 flush(&pending, &mut windows);
                 pending = match carry {
                     Some(c) if c.0.len() + ids.len() <= room => vec![c],
@@ -693,7 +787,10 @@ mod tests {
 
     #[test]
     fn pretokenize_basics() {
-        assert_eq!(pretokenize("Hello, world!"), vec!["Hello", ",", " world", "!"]);
+        assert_eq!(
+            pretokenize("Hello, world!"),
+            vec!["Hello", ",", " world", "!"]
+        );
         assert_eq!(pretokenize("it's we've"), vec!["it", "'s", " we", "'ve"]);
         assert_eq!(pretokenize("a  b"), vec!["a", " ", " b"]);
         assert_eq!(pretokenize("x\n\ny"), vec!["x", "\n", "\n", "y"]);
@@ -701,13 +798,28 @@ mod tests {
         assert_eq!(pretokenize("foo_bar"), vec!["foo", "_", "bar"]);
         assert_eq!(pretokenize(""), Vec::<&str>::new());
         let s = "mixed 123 text, with  odd\t\twhitespace 😀 and 中文";
-        assert_eq!(pretokenize(s).concat(), s, "the pieces must tile the input exactly");
+        assert_eq!(
+            pretokenize(s).concat(),
+            s,
+            "the pieces must tile the input exactly"
+        );
     }
 
     fn small() -> Tokenizer {
-        let corpus = ["the cat sat on the mat. the cat ate. ".repeat(20), "hello hello hello world world".repeat(10)];
+        let corpus = [
+            "the cat sat on the mat. the cat ate. ".repeat(20),
+            "hello hello hello world world".repeat(10),
+        ];
         let specials: Vec<String> = TemplateCfg::default().special_tokens();
-        Tokenizer::train(corpus.iter(), 5 + 256 + 40, &specials, 2, 64, &mut |_, _| {}).unwrap()
+        Tokenizer::train(
+            corpus.iter(),
+            5 + 256 + 40,
+            &specials,
+            2,
+            64,
+            &mut |_, _| {},
+        )
+        .unwrap()
     }
 
     #[test]
@@ -715,10 +827,20 @@ mod tests {
         let tok = small();
         assert!(!tok.merges.is_empty() && tok.merges.len() <= 40);
         let long = "x".repeat(200);
-        for s in ["", "the cat", "<|end|> is plain text", "naïve café 中文 😀", "tabs\tand\nnewlines\r\n", long.as_str()] {
+        for s in [
+            "",
+            "the cat",
+            "<|end|> is plain text",
+            "naïve café 中文 😀",
+            "tabs\tand\nnewlines\r\n",
+            long.as_str(),
+        ] {
             let ids = tok.encode(s);
             assert_eq!(tok.decode(&ids, true), s);
-            assert!(ids.iter().all(|&i| (i as usize) >= tok.offset), "special tokens must never be produced from text");
+            assert!(
+                ids.iter().all(|&i| (i as usize) >= tok.offset),
+                "special tokens must never be produced from text"
+            );
         }
         // merging made common text shorter than raw bytes
         assert!(tok.encode("the cat sat on the mat").len() < "the cat sat on the mat".len());
@@ -749,7 +871,11 @@ mod tests {
         let back = Tokenizer::from_json(&j).unwrap();
         assert_eq!(back.merges, tok.merges);
         assert_eq!(back.to_json()["format"], "dreams-bpe");
-        assert_eq!(back.fingerprint(), tok.fingerprint(), "the fingerprint must not depend on which name the file used");
+        assert_eq!(
+            back.fingerprint(),
+            tok.fingerprint(),
+            "the fingerprint must not depend on which name the file used"
+        );
     }
 
     #[test]
@@ -761,7 +887,10 @@ mod tests {
         let mut got = String::new();
         for id in &ids {
             let piece = dec.feed(&tok, &[*id]);
-            assert!(!piece.contains('\u{FFFD}'), "half a character leaked: {piece:?}");
+            assert!(
+                !piece.contains('\u{FFFD}'),
+                "half a character leaked: {piece:?}"
+            );
             got.push_str(&piece);
         }
         got.push_str(&dec.flush());
@@ -786,7 +915,12 @@ mod tests {
         assert!(mask[1..].iter().all(|&m| m == 1));
         let (_, umask) = tpl.turn("user", "hi");
         assert!(umask.iter().all(|&m| m == 0));
-        let convo = [Msg::new("user", "hello there"), Msg::new("assistant", "hello"), Msg::new("user", "again"), Msg::new("assistant", "again!")];
+        let convo = [
+            Msg::new("user", "hello there"),
+            Msg::new("assistant", "hello"),
+            Msg::new("user", "again"),
+            Msg::new("assistant", "again!"),
+        ];
         let p = tpl.prompt_ids(Some("be brief"), &convo[..3], 200);
         assert_eq!(*p.last().unwrap(), tpl.asst_id);
         assert_eq!(p[0], tpl.sys_id);

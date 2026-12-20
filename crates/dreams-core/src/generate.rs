@@ -88,12 +88,20 @@ impl KvCache {
     pub fn bytes(&self) -> usize {
         match &self.tq {
             Some(s) => s.bytes(),
-            None => self.k_heads.iter().chain(self.v_heads.iter()).map(|v| v.len() * 4).sum(),
+            None => self
+                .k_heads
+                .iter()
+                .chain(self.v_heads.iter())
+                .map(|v| v.len() * 4)
+                .sum(),
         }
     }
 
     pub fn matches(&self, cfg: &GptConfig) -> bool {
-        self.layers == cfg.n_layer && self.heads == cfg.n_head && self.ctx == cfg.ctx && self.hd == cfg.head_dim()
+        self.layers == cfg.n_layer
+            && self.heads == cfg.n_head
+            && self.ctx == cfg.ctx
+            && self.hd == cfg.head_dim()
     }
 }
 
@@ -104,7 +112,10 @@ pub fn forward_cached(model: &Model, cache: &mut KvCache, ids: &[u32]) -> Result
     let start = cache.n;
     let total = start + n;
     if n == 0 || total > c.ctx {
-        bail!("cannot feed {n} tokens after {start} cached ones (context window {})", c.ctx);
+        bail!(
+            "cannot feed {n} tokens after {start} cached ones (context window {})",
+            c.ctx
+        );
     }
     if ids.iter().any(|&i| i as usize >= c.vocab) {
         bail!("a token id is outside the vocabulary (size {})", c.vocab);
@@ -134,8 +145,12 @@ pub fn forward_cached(model: &Model, cache: &mut KvCache, ids: &[u32]) -> Result
         let mut kh = to_heads(&k, 1, n, h, hd);
         let vh = to_heads(&v, 1, n, h, hd);
         for hh in 0..h {
-            model.rope.apply(&mut qh[hh * n * hd..(hh + 1) * n * hd], &pos, false);
-            model.rope.apply(&mut kh[hh * n * hd..(hh + 1) * n * hd], &pos, false);
+            model
+                .rope
+                .apply(&mut qh[hh * n * hd..(hh + 1) * n * hd], &pos, false);
+            model
+                .rope
+                .apply(&mut kh[hh * n * hd..(hh + 1) * n * hd], &pos, false);
         }
         match cache.tq.as_mut() {
             None => {
@@ -153,9 +168,19 @@ pub fn forward_cached(model: &Model, cache: &mut KvCache, ids: &[u32]) -> Result
         }
         let mut aoh = vec![0f32; h * n * hd];
         if let Some(store) = cache.tq.as_ref() {
-            aoh.par_chunks_mut(n * hd).enumerate().try_for_each(|(hh, ao)| {
-                store.attend_layer_head(l, hh, &qh[hh * n * hd..(hh + 1) * n * hd], start, n, scale, ao)
-            })?;
+            aoh.par_chunks_mut(n * hd)
+                .enumerate()
+                .try_for_each(|(hh, ao)| {
+                    store.attend_layer_head(
+                        l,
+                        hh,
+                        &qh[hh * n * hd..(hh + 1) * n * hd],
+                        start,
+                        n,
+                        scale,
+                        ao,
+                    )
+                })?;
         } else {
             let k_heads = &cache.k_heads;
             let v_heads = &cache.v_heads;
@@ -238,23 +263,75 @@ pub struct SampleParams {
     pub rep_penalty: f64,
     /// how many recent tokens the penalty looks at (0 = all)
     pub rep_window: usize,
+    /// 0 = off; keeps tokens with probability >= min_p * max_prob
+    pub min_p: f64,
+    /// 0 = off; subtracts freq_penalty * count(token) from logit
+    pub freq_penalty: f64,
+    /// 1 (or more) = off; locally typical sampling threshold
+    pub typical_p: f64,
+    /// 0 = off, 2 = Mirostat 2.0 adaptive truncation
+    pub mirostat: u8,
+    pub mirostat_tau: f64,
+    pub mirostat_eta: f64,
 }
 
 impl Default for SampleParams {
     fn default() -> Self {
-        SampleParams { temperature: 0.8, top_k: 50, top_p: 0.95, rep_penalty: 1.1, rep_window: 128 }
+        SampleParams {
+            temperature: 0.8,
+            top_k: 50,
+            top_p: 0.95,
+            rep_penalty: 1.1,
+            rep_window: 128,
+            min_p: 0.0,
+            freq_penalty: 0.0,
+            typical_p: 1.0,
+            mirostat: 0,
+            mirostat_tau: 5.0,
+            mirostat_eta: 0.1,
+        }
     }
 }
 
 /// Sample one token. Returns None only when nothing is left to sample (every token banned or truncated away).
-pub fn sample_token(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &SampleParams, banned: &[u32]) -> Option<u32> {
+pub fn sample_token(
+    logits: &[f32],
+    history: &[u32],
+    rng: &mut Rng,
+    sp: &SampleParams,
+    banned: &[u32],
+) -> Option<u32> {
     let mut lg: Vec<f64> = logits.iter().map(|&x| x as f64).collect();
-    if sp.rep_penalty != 0.0 && sp.rep_penalty != 1.0 && !history.is_empty() {
-        let recent: &[u32] = if sp.rep_window > 0 && history.len() > sp.rep_window { &history[history.len() - sp.rep_window..] } else { history };
-        let uniq: HashSet<u32> = recent.iter().copied().collect();
-        for id in uniq {
-            if let Some(v) = lg.get_mut(id as usize) {
-                *v = if *v > 0.0 { *v / sp.rep_penalty } else { *v * sp.rep_penalty };
+    if (sp.rep_penalty != 0.0 && sp.rep_penalty != 1.0 || sp.freq_penalty != 0.0)
+        && !history.is_empty()
+    {
+        let recent: &[u32] = if sp.rep_window > 0 && history.len() > sp.rep_window {
+            &history[history.len() - sp.rep_window..]
+        } else {
+            history
+        };
+        if sp.rep_penalty != 0.0 && sp.rep_penalty != 1.0 {
+            let uniq: HashSet<u32> = recent.iter().copied().collect();
+            for id in uniq {
+                if let Some(v) = lg.get_mut(id as usize) {
+                    *v = if *v > 0.0 {
+                        *v / sp.rep_penalty
+                    } else {
+                        *v * sp.rep_penalty
+                    };
+                }
+            }
+        }
+        if sp.freq_penalty != 0.0 {
+            let mut counts: std::collections::HashMap<u32, usize> =
+                std::collections::HashMap::new();
+            for &id in recent {
+                *counts.entry(id).or_insert(0) += 1;
+            }
+            for (id, cnt) in counts {
+                if let Some(v) = lg.get_mut(id as usize) {
+                    *v -= sp.freq_penalty * (cnt as f64);
+                }
             }
         }
     }
@@ -266,7 +343,7 @@ pub fn sample_token(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &SampleP
     if sp.temperature <= 0.0 {
         let mut best: Option<usize> = None;
         for (i, &v) in lg.iter().enumerate() {
-            if v.is_finite() && best.map_or(true, |b| v > lg[b]) {
+            if v.is_finite() && best.is_none_or(|b| v > lg[b]) {
                 best = Some(i);
             }
         }
@@ -293,7 +370,12 @@ pub fn sample_token(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &SampleP
     pr.iter_mut().for_each(|p| *p /= sum);
     if sp.top_p > 0.0 && sp.top_p < 1.0 {
         let mut order: Vec<usize> = (0..pr.len()).collect();
-        order.sort_by(|&a, &b| pr[b].partial_cmp(&pr[a]).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
+        order.sort_by(|&a, &b| {
+            pr[b]
+                .partial_cmp(&pr[a])
+                .unwrap_or(Ordering::Equal)
+                .then(a.cmp(&b))
+        });
         let mut cum = 0.0;
         let mut keep = order.len();
         for (rank, &i) in order.iter().enumerate() {
@@ -311,6 +393,73 @@ pub fn sample_token(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &SampleP
         if s > 0.0 {
             masked.iter_mut().for_each(|p| *p /= s);
             pr = masked;
+        }
+    }
+    if sp.min_p > 0.0 && sp.min_p < 1.0 {
+        let p_max = pr.iter().cloned().fold(0.0, f64::max);
+        let thresh = sp.min_p * p_max;
+        let mut sum_mp = 0.0;
+        for p in &mut pr {
+            if *p < thresh {
+                *p = 0.0;
+            } else {
+                sum_mp += *p;
+            }
+        }
+        if sum_mp > 0.0 {
+            pr.iter_mut().for_each(|p| *p /= sum_mp);
+        }
+    }
+    if sp.typical_p > 0.0 && sp.typical_p < 1.0 {
+        let h: f64 = pr.iter().filter(|&&p| p > 0.0).map(|&p| -p * p.ln()).sum();
+        let mut order: Vec<(usize, f64)> = pr
+            .iter()
+            .enumerate()
+            .filter(|&(_, &p)| p > 0.0)
+            .map(|(i, &p)| (i, (-p.ln() - h).abs()))
+            .collect();
+        order.sort_by(|a, b| {
+            a.1.partial_cmp(&b.1)
+                .unwrap_or(Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
+        let mut masked = vec![0f64; pr.len()];
+        let mut cum = 0.0;
+        for (i, _) in order {
+            masked[i] = pr[i];
+            cum += pr[i];
+            if cum >= sp.typical_p {
+                break;
+            }
+        }
+        let s: f64 = masked.iter().sum();
+        if s > 0.0 {
+            masked.iter_mut().for_each(|p| *p /= s);
+            pr = masked;
+        }
+    }
+    if sp.mirostat == 2 && sp.mirostat_tau > 0.0 {
+        let mu = sp.mirostat_tau * 2.0;
+        let mut masked = vec![0f64; pr.len()];
+        let mut sum_m = 0.0;
+        let mut best_i = 0usize;
+        let mut best_p = -1.0;
+        for (i, &p) in pr.iter().enumerate() {
+            if p > best_p {
+                best_p = p;
+                best_i = i;
+            }
+            if p > 0.0 && -p.ln() <= mu {
+                masked[i] = p;
+                sum_m += p;
+            }
+        }
+        if sum_m > 0.0 {
+            masked.iter_mut().for_each(|p| *p /= sum_m);
+            pr = masked;
+        } else {
+            pr.fill(0.0);
+            pr[best_i] = 1.0;
         }
     }
     let u = rng.f64();
@@ -346,10 +495,20 @@ pub trait Constraint {
     fn accept(&mut self, id: u32);
 }
 
-pub fn sample_viable(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &SampleParams, banned: &[u32], constraint: &mut dyn Constraint, tries: usize) -> Result<u32, ConstraintDeadEnd> {
+pub fn sample_viable(
+    logits: &[f32],
+    history: &[u32],
+    rng: &mut Rng,
+    sp: &SampleParams,
+    banned: &[u32],
+    constraint: &mut dyn Constraint,
+    tries: usize,
+) -> Result<u32, ConstraintDeadEnd> {
     let mut ban: Vec<u32> = banned.to_vec();
     for _ in 0..tries {
-        let Some(t) = sample_token(logits, history, rng, sp, &ban) else { break };
+        let Some(t) = sample_token(logits, history, rng, sp, &ban) else {
+            break;
+        };
         if constraint.viable(t) {
             return Ok(t);
         }
@@ -357,7 +516,12 @@ pub fn sample_viable(logits: &[f32], history: &[u32], rng: &mut Rng, sp: &Sample
     }
     let banset: HashSet<u32> = banned.iter().copied().collect();
     let mut order: Vec<usize> = (0..logits.len()).collect();
-    order.sort_by(|&a, &b| logits[b].partial_cmp(&logits[a]).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| {
+        logits[b]
+            .partial_cmp(&logits[a])
+            .unwrap_or(Ordering::Equal)
+            .then(a.cmp(&b))
+    });
     for i in order {
         let t = i as u32;
         if !banset.contains(&t) && constraint.viable(t) {
@@ -392,7 +556,10 @@ impl Generator {
 
     /// A generator whose KV cache is compressed with TurboQuant (`None` is the same as [`Generator::new`]).
     pub fn with_kv_quant(tq: Option<TqConfig>) -> Generator {
-        Generator { kv_quant: tq, ..Generator::default() }
+        Generator {
+            kv_quant: tq,
+            ..Generator::default()
+        }
     }
 
     fn fresh_cache(&self, c: &GptConfig) -> Result<KvCache> {
@@ -412,20 +579,41 @@ impl Generator {
     /// Sample up to `max_new` tokens after `prompt`, calling `on_token` for each one (including the end token). `on_token` returns
     /// false to stop early (for example when a client disconnects). `model_key` must change whenever the weights do, so a stale cache is
     /// never reused.
-    pub fn stream_ids(&mut self, model: &Model, model_key: u64, prompt: &[u32], opts: &GenOpts, rng: &mut Rng, mut constraint: Option<&mut dyn Constraint>, on_token: &mut dyn FnMut(u32) -> bool) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn stream_ids(
+        &mut self,
+        model: &Model,
+        model_key: u64,
+        prompt: &[u32],
+        opts: &GenOpts,
+        rng: &mut Rng,
+        mut constraint: Option<&mut dyn Constraint>,
+        on_token: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<()> {
         let c = &model.cfg;
         if prompt.is_empty() {
             bail!("empty prompt");
         }
         if prompt.len() >= c.ctx {
-            bail!("prompt of {} tokens does not fit the {}-token window", prompt.len(), c.ctx);
+            bail!(
+                "prompt of {} tokens does not fit the {}-token window",
+                prompt.len(),
+                c.ctx
+            );
         }
-        if self.cache.as_ref().map_or(true, |k| self.model_key != model_key || !k.matches(c) || k.quant() != self.kv_quant) {
+        if self.cache.as_ref().is_none_or(|k| {
+            self.model_key != model_key || !k.matches(c) || k.quant() != self.kv_quant
+        }) {
             self.cache = Some(self.fresh_cache(c)?);
             self.cached.clear();
             self.model_key = model_key;
         }
-        let mut lcp = self.cached.iter().zip(prompt).take_while(|(a, b)| a == b).count();
+        let mut lcp = self
+            .cached
+            .iter()
+            .zip(prompt)
+            .take_while(|(a, b)| a == b)
+            .count();
         lcp = lcp.min(prompt.len() - 1); // always feed at least one token to get logits
         let cache = self.cache.as_mut().ok_or_else(|| anyhow!("no cache"))?;
         cache.truncate(lcp)?;
@@ -436,9 +624,18 @@ impl Generator {
         let steps = opts.max_new.min(c.ctx - prompt.len());
         for _ in 0..steps {
             let t = match constraint.as_mut() {
-                None => sample_token(&logits, &history, rng, &opts.sample, opts.banned).ok_or_else(|| anyhow!("no token can be sampled"))?,
+                None => sample_token(&logits, &history, rng, &opts.sample, opts.banned)
+                    .ok_or_else(|| anyhow!("no token can be sampled"))?,
                 Some(cons) => {
-                    let t = sample_viable(&logits, &history, rng, &opts.sample, opts.banned, &mut **cons, 24)?;
+                    let t = sample_viable(
+                        &logits,
+                        &history,
+                        rng,
+                        &opts.sample,
+                        opts.banned,
+                        &mut **cons,
+                        24,
+                    )?;
                     cons.accept(t);
                     t
                 }
@@ -481,7 +678,10 @@ mod tests {
         }
         for i in 0..full.len() {
             assert!((full[i] - part[i]).abs() < 1e-3, "chunked vs full at {i}");
-            assert!((full[i] - last[i]).abs() < 1e-3, "one-by-one vs full at {i}");
+            assert!(
+                (full[i] - last[i]).abs() < 1e-3,
+                "one-by-one vs full at {i}"
+            );
         }
     }
 
@@ -499,21 +699,40 @@ mod tests {
         let mut dense = KvCache::new(&m.cfg);
         assert_eq!(dense.bytes(), 0, "dense KV cache must allocate lazily");
         let want = forward_cached(&m, &mut dense, &prompt).unwrap();
-        let prod = TqConfig { key_mode: crate::turboquant::KeyMode::Prod, ..TqConfig::new(5, 4) };
+        let prod = TqConfig {
+            key_mode: crate::turboquant::KeyMode::Prod,
+            ..TqConfig::new(5, 4)
+        };
         for tq in [TqConfig::new(5, 5), prod] {
             let mut q = KvCache::new_quantized(&m.cfg, &tq).unwrap();
             assert_eq!(q.quant(), Some(tq));
             let got = forward_cached(&m, &mut q, &prompt).unwrap();
-            assert!(got.iter().all(|x| x.is_finite()), "{tq:?}: non-finite logits");
-            assert!(cosine(&want, &got) > 0.95, "{tq:?}: cosine {}", cosine(&want, &got));
-            assert!(q.bytes() < dense.bytes(), "{tq:?}: {} vs {} bytes", q.bytes(), dense.bytes());
+            assert!(
+                got.iter().all(|x| x.is_finite()),
+                "{tq:?}: non-finite logits"
+            );
+            assert!(
+                cosine(&want, &got) > 0.95,
+                "{tq:?}: cosine {}",
+                cosine(&want, &got)
+            );
+            assert!(
+                q.bytes() < dense.bytes(),
+                "{tq:?}: {} vs {} bytes",
+                q.bytes(),
+                dense.bytes()
+            );
             // feeding one token at a time reads the compressed cache back the same way
             let mut one = KvCache::new_quantized(&m.cfg, &tq).unwrap();
             let mut last = Vec::new();
             for t in &prompt {
                 last = forward_cached(&m, &mut one, &[*t]).unwrap();
             }
-            assert!(cosine(&got, &last) > 0.95, "{tq:?}: chunked vs one-by-one {}", cosine(&got, &last));
+            assert!(
+                cosine(&got, &last) > 0.95,
+                "{tq:?}: chunked vs one-by-one {}",
+                cosine(&got, &last)
+            );
         }
     }
 
@@ -523,11 +742,28 @@ mod tests {
         let mut g = Generator::with_kv_quant(Some(TqConfig::new(4, 4)));
         let prompt: Vec<u32> = vec![3, 9, 14, 2];
         let mut rng = Rng::new(1);
-        let opts = GenOpts { max_new: 2, end_id: 0, banned: &[], sample: SampleParams { temperature: 0.0, top_k: 0, top_p: 1.0, rep_penalty: 1.0, rep_window: 0 } };
-        g.stream_ids(&m, 1, &prompt, &opts, &mut rng, None, &mut |_| true).unwrap();
-        assert_eq!(g.cache.as_ref().and_then(|c| c.quant()), Some(TqConfig::new(4, 4)));
+        let opts = GenOpts {
+            max_new: 2,
+            end_id: 0,
+            banned: &[],
+            sample: SampleParams {
+                temperature: 0.0,
+                top_k: 0,
+                top_p: 1.0,
+                rep_penalty: 1.0,
+                rep_window: 0,
+                ..SampleParams::default()
+            },
+        };
+        g.stream_ids(&m, 1, &prompt, &opts, &mut rng, None, &mut |_| true)
+            .unwrap();
+        assert_eq!(
+            g.cache.as_ref().and_then(|c| c.quant()),
+            Some(TqConfig::new(4, 4))
+        );
         g.kv_quant = None;
-        g.stream_ids(&m, 1, &prompt, &opts, &mut rng, None, &mut |_| true).unwrap();
+        g.stream_ids(&m, 1, &prompt, &opts, &mut rng, None, &mut |_| true)
+            .unwrap();
         assert_eq!(g.cache.as_ref().and_then(|c| c.quant()), None);
     }
 
@@ -535,35 +771,94 @@ mod tests {
     fn sampler_respects_greedy_topk_and_bans() {
         let logits = vec![0.1f32, 2.0, 0.5, 1.9, -1.0];
         let mut rng = Rng::new(1);
-        let greedy = SampleParams { temperature: 0.0, ..SampleParams::default() };
+        let greedy = SampleParams {
+            temperature: 0.0,
+            ..SampleParams::default()
+        };
         assert_eq!(sample_token(&logits, &[], &mut rng, &greedy, &[]), Some(1));
         assert_eq!(sample_token(&logits, &[], &mut rng, &greedy, &[1]), Some(3));
-        let k1 = SampleParams { temperature: 1.0, top_k: 1, top_p: 1.0, rep_penalty: 1.0, rep_window: 0 };
+        let k1 = SampleParams {
+            temperature: 1.0,
+            top_k: 1,
+            top_p: 1.0,
+            rep_penalty: 1.0,
+            rep_window: 0,
+            ..SampleParams::default()
+        };
         for _ in 0..50 {
             assert_eq!(sample_token(&logits, &[], &mut rng, &k1, &[]), Some(1));
         }
-        let all = SampleParams { temperature: 1.0, top_k: 0, top_p: 1.0, rep_penalty: 1.0, rep_window: 0 };
-        assert_eq!(sample_token(&logits, &[], &mut rng, &all, &[0, 1, 2, 3, 4]), None);
+        let all = SampleParams {
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+            rep_penalty: 1.0,
+            rep_window: 0,
+            ..SampleParams::default()
+        };
+        assert_eq!(
+            sample_token(&logits, &[], &mut rng, &all, &[0, 1, 2, 3, 4]),
+            None
+        );
         let mut seen = HashSet::new();
         for _ in 0..400 {
             seen.insert(sample_token(&logits, &[], &mut rng, &all, &[1]).unwrap());
         }
         assert!(!seen.contains(&1) && seen.len() >= 3);
+
+        // min_p filters low-probability tail tokens
+        let min_p = SampleParams {
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+            rep_penalty: 1.0,
+            rep_window: 0,
+            min_p: 0.5,
+            ..SampleParams::default()
+        };
+        for _ in 0..50 {
+            let tok = sample_token(&logits, &[], &mut rng, &min_p, &[]).unwrap();
+            assert!(
+                tok == 1 || tok == 3,
+                "min_p=0.5 kept unexpected token {tok}"
+            );
+        }
+
+        // freq_penalty suppresses repeated token 1
+        let freq = SampleParams {
+            temperature: 0.0,
+            freq_penalty: 1.0,
+            rep_penalty: 1.0,
+            ..SampleParams::default()
+        };
+        assert_eq!(
+            sample_token(&logits, &[1, 1], &mut rng, &freq, &[]),
+            Some(3)
+        );
     }
 
     struct OnlyEven;
     impl Constraint for OnlyEven {
         fn viable(&mut self, id: u32) -> bool {
-            id % 2 == 0
+            id.is_multiple_of(2)
         }
         fn accept(&mut self, _: u32) {}
     }
 
     #[test]
     fn constraint_is_always_obeyed_even_when_the_model_prefers_otherwise() {
-        let logits: Vec<f32> = (0..20).map(|i| if i % 2 == 1 { 10.0 } else { 0.0 }).collect();
+        let logits: Vec<f32> = (0..20)
+            .map(|i| if i % 2 == 1 { 10.0 } else { 0.0 })
+            .collect();
         let mut rng = Rng::new(2);
-        let sp = SampleParams { temperature: 1.0, top_k: 0, top_p: 1.0, rep_penalty: 1.0, rep_window: 0 };
+        let sp = SampleParams {
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+            rep_penalty: 1.0,
+            rep_window: 0,
+            ..SampleParams::default()
+        };
         for _ in 0..100 {
             let t = sample_viable(&logits, &[], &mut rng, &sp, &[], &mut OnlyEven, 24).unwrap();
             assert_eq!(t % 2, 0);
@@ -584,8 +879,16 @@ mod tests {
         let mut g = Generator::new();
         let mut rng = Rng::new(3);
         let banned: Vec<u32> = Vec::new();
-        let greedy = SampleParams { temperature: 0.0, ..SampleParams::default() };
-        let opts = GenOpts { max_new: 6, end_id: 1, banned: &banned, sample: greedy };
+        let greedy = SampleParams {
+            temperature: 0.0,
+            ..SampleParams::default()
+        };
+        let opts = GenOpts {
+            max_new: 6,
+            end_id: 1,
+            banned: &banned,
+            sample: greedy,
+        };
         let prompt = vec![4u32, 7, 9];
         let mut a = Vec::new();
         g.stream_ids(&m, 1, &prompt, &opts, &mut rng, None, &mut |t| {

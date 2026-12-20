@@ -62,11 +62,18 @@ fn lex(s: &str) -> Result<Vec<Tok>, PErr> {
         let c = cs[i];
         if c == ' ' || c == '\t' {
             i += 1;
-        } else if c.is_ascii_digit() || (c == '.' && i + 1 < cs.len() && cs[i + 1].is_ascii_digit()) {
+        } else if c.is_ascii_digit() || (c == '.' && i + 1 < cs.len() && cs[i + 1].is_ascii_digit())
+        {
             let start = i;
             let mut is_float = false;
             let mut text = String::new();
-            while i < cs.len() && (cs[i].is_ascii_digit() || (cs[i] == '_' && i > start && i + 1 < cs.len() && cs[i + 1].is_ascii_digit())) {
+            while i < cs.len()
+                && (cs[i].is_ascii_digit()
+                    || (cs[i] == '_'
+                        && i > start
+                        && i + 1 < cs.len()
+                        && cs[i + 1].is_ascii_digit()))
+            {
                 if cs[i] != '_' {
                     text.push(cs[i]);
                 }
@@ -76,7 +83,10 @@ fn lex(s: &str) -> Result<Vec<Tok>, PErr> {
                 is_float = true;
                 text.push('.');
                 i += 1;
-                while i < cs.len() && (cs[i].is_ascii_digit() || (cs[i] == '_' && i + 1 < cs.len() && cs[i + 1].is_ascii_digit())) {
+                while i < cs.len()
+                    && (cs[i].is_ascii_digit()
+                        || (cs[i] == '_' && i + 1 < cs.len() && cs[i + 1].is_ascii_digit()))
+                {
                     if cs[i] != '_' {
                         text.push(cs[i]);
                     }
@@ -315,7 +325,9 @@ fn ev(n: &Node, depth: usize) -> Result<Num, ToolError> {
             let b = ev(r, depth + 1)?;
             if *op == "**" {
                 let (fa, fb) = (a.f(), b.f());
-                if fb.abs() > 10000.0 || (fa.abs() > 1.0 && fb > 0.0 && fb * fa.abs().log10() > MAX_DIGITS as f64) {
+                if fb.abs() > 10000.0
+                    || (fa.abs() > 1.0 && fb > 0.0 && fb * fa.abs().log10() > MAX_DIGITS as f64)
+                {
                     return Err(ToolError::new("that power is too large to compute"));
                 }
             }
@@ -340,7 +352,11 @@ fn floor_div_i(a: i128, b: i128) -> Result<i128, ToolError> {
         return Err(div0());
     }
     let q = a.checked_div(b).ok_or_else(too_big)?;
-    Ok(if a % b != 0 && ((a < 0) != (b < 0)) { q - 1 } else { q })
+    Ok(if a % b != 0 && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    })
 }
 
 fn mod_i(a: i128, b: i128) -> Result<i128, ToolError> {
@@ -348,7 +364,11 @@ fn mod_i(a: i128, b: i128) -> Result<i128, ToolError> {
         return Err(div0());
     }
     let r = a.checked_rem(b).ok_or_else(too_big)?;
-    Ok(if r != 0 && ((r < 0) != (b < 0)) { r + b } else { r })
+    Ok(if r != 0 && ((r < 0) != (b < 0)) {
+        r + b
+    } else {
+        r
+    })
 }
 
 fn binop(op: &str, a: Num, b: Num) -> Result<Num, ToolError> {
@@ -380,7 +400,11 @@ fn binop(op: &str, a: Num, b: Num) -> Result<Num, ToolError> {
                 return Err(div0());
             }
             let r = x % y;
-            Ok(F(if r != 0.0 && ((r < 0.0) != (y < 0.0)) { r + y } else { r }))
+            Ok(F(if r != 0.0 && ((r < 0.0) != (y < 0.0)) {
+                r + y
+            } else {
+                r
+            }))
         }
         ("**", I(x), I(y)) if y >= 0 => x.checked_pow(y as u32).map(I).ok_or_else(too_big),
         ("**", _, _) => {
@@ -402,7 +426,27 @@ fn binop(op: &str, a: Num, b: Num) -> Result<Num, ToolError> {
 }
 
 const FUNCS: [&str; 21] = [
-    "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "log", "log10", "log2", "exp", "abs", "round", "min", "max", "floor", "ceil", "gcd", "factorial", "degrees", "radians",
+    "sqrt",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "log",
+    "log10",
+    "log2",
+    "exp",
+    "abs",
+    "round",
+    "min",
+    "max",
+    "floor",
+    "ceil",
+    "gcd",
+    "factorial",
+    "degrees",
+    "radians",
 ];
 
 fn f_to_int(x: f64) -> Result<Num, ToolError> {
@@ -450,7 +494,10 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
     use Num::*;
     let one = |args: &[Num]| -> Result<f64, ToolError> {
         if args.len() != 1 {
-            return Err(cannot(&format!("{name}() takes exactly one argument ({} given)", args.len())));
+            return Err(cannot(&format!(
+                "{name}() takes exactly one argument ({} given)",
+                args.len()
+            )));
         }
         Ok(args[0].f())
     };
@@ -516,7 +563,10 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
         }
         "abs" => {
             if args.len() != 1 {
-                return Err(cannot(&format!("abs() takes exactly one argument ({} given)", args.len())));
+                return Err(cannot(&format!(
+                    "abs() takes exactly one argument ({} given)",
+                    args.len()
+                )));
             }
             match args[0] {
                 I(i) => i.checked_abs().map(I).ok_or_else(too_big),
@@ -533,7 +583,9 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
                 match *x {
                     I(i) if nd >= 0 => Ok(I(i)),
                     I(i) => {
-                        let p = 10i128.checked_pow((-nd).min(38) as u32).ok_or_else(too_big)?;
+                        let p = 10i128
+                            .checked_pow((-nd).min(38) as u32)
+                            .ok_or_else(too_big)?;
                         let q = i.div_euclid(p);
                         let r = i.rem_euclid(p);
                         let up = r * 2 > p || (r * 2 == p && q % 2 != 0);
@@ -542,14 +594,26 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
                     F(f) => Ok(F(round_to(f, nd))),
                 }
             }
-            _ => Err(cannot(&format!("round() takes at most 2 arguments ({} given)", args.len()))),
+            _ => Err(cannot(&format!(
+                "round() takes at most 2 arguments ({} given)",
+                args.len()
+            ))),
         },
         "min" | "max" => {
             if args.is_empty() {
-                return Err(cannot(&format!("{name} expected at least 1 argument, got 0")));
+                return Err(cannot(&format!(
+                    "{name} expected at least 1 argument, got 0"
+                )));
             }
             if args.len() == 1 {
-                return Err(cannot(&format!("'{}' object is not iterable", if matches!(args[0], I(_)) { "int" } else { "float" })));
+                return Err(cannot(&format!(
+                    "'{}' object is not iterable",
+                    if matches!(args[0], I(_)) {
+                        "int"
+                    } else {
+                        "float"
+                    }
+                )));
             }
             let mut best = args[0];
             for &a in &args[1..] {
@@ -561,7 +625,10 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
         }
         "floor" | "ceil" => {
             if args.len() != 1 {
-                return Err(cannot(&format!("{name}() takes exactly one argument ({} given)", args.len())));
+                return Err(cannot(&format!(
+                    "{name}() takes exactly one argument ({} given)",
+                    args.len()
+                )));
             }
             match args[0] {
                 I(i) => Ok(I(i)),
@@ -596,13 +663,24 @@ fn call(name: &str, args: &[Num]) -> Result<Num, ToolError> {
 pub fn safe_eval(expr: &str) -> Result<Num, ToolError> {
     let trimmed = crate::util::py_strip(expr);
     if trimmed.is_empty() {
-        return Err(ToolError::new("give an arithmetic expression, e.g. 12*(3+4)"));
+        return Err(ToolError::new(
+            "give an arithmetic expression, e.g. 12*(3+4)",
+        ));
     }
-    let e = trimmed.replace('^', "**").replace('×', "*").replace('÷', "/").replace('−', "-");
+    let e = trimmed
+        .replace('^', "**")
+        .replace('×', "*")
+        .replace('÷', "/")
+        .replace('−', "-");
     if e.chars().count() > 400 {
         return Err(ToolError::new("expression too long"));
     }
-    let syntax = || ToolError::new(format!("not an arithmetic expression: {}", py_repr(&crate::util::take_chars(&e, 80))));
+    let syntax = || {
+        ToolError::new(format!(
+            "not an arithmetic expression: {}",
+            py_repr(&crate::util::take_chars(&e, 80))
+        ))
+    };
     let toks = match lex(&e) {
         Ok(t) => t,
         Err(PErr::Syntax) => return Err(syntax()),
@@ -625,7 +703,11 @@ pub fn safe_eval(expr: &str) -> Result<Num, ToolError> {
 
 /// Python's `repr` of a str (single quotes unless the text has a single quote and no double quote).
 fn py_repr(s: &str) -> String {
-    let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let q = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::new();
     out.push(q);
     for c in s.chars() {
@@ -648,7 +730,11 @@ fn py_repr(s: &str) -> String {
 /// C's `%.{prec}g`.
 pub fn format_g(v: f64, prec: usize) -> String {
     if v == 0.0 {
-        return if v.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+        return if v.is_sign_negative() {
+            "-0".to_string()
+        } else {
+            "0".to_string()
+        };
     }
     let e = format!("{:.*e}", prec - 1, v);
     let (mant, exp) = e.split_once('e').unwrap_or((e.as_str(), "0"));
@@ -661,7 +747,12 @@ pub fn format_g(v: f64, prec: usize) -> String {
         }
     };
     if x < -4 || x >= prec as i32 {
-        format!("{}e{}{:02}", strip(mant), if x < 0 { '-' } else { '+' }, x.abs())
+        format!(
+            "{}e{}{:02}",
+            strip(mant),
+            if x < 0 { '-' } else { '+' },
+            x.abs()
+        )
     } else {
         let decimals = (prec as i32 - 1 - x).max(0) as usize;
         strip(&format!("{:.*}", decimals, v))

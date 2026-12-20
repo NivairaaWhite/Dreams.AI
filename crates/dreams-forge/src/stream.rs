@@ -13,7 +13,11 @@ pub struct Ring<T> {
 
 impl<T: Clone> Ring<T> {
     pub fn new(cap: usize) -> Self {
-        Self { buf: VecDeque::with_capacity(cap.max(1)), cap: cap.max(1), total_pushed: 0 }
+        Self {
+            buf: VecDeque::with_capacity(cap.max(1)),
+            cap: cap.max(1),
+            total_pushed: 0,
+        }
     }
 
     pub fn push(&mut self, item: T) {
@@ -50,7 +54,10 @@ pub struct WindowStream {
 
 impl WindowStream {
     pub fn new(ctx: usize) -> Self {
-        Self { ring: Ring::new(ctx.max(4)), stride: (ctx / 2).max(1) }
+        Self {
+            ring: Ring::new(ctx.max(4)),
+            stride: (ctx / 2).max(1),
+        }
     }
 
     pub fn feed_text(&mut self, tok: &Tokenizer, text: &str) {

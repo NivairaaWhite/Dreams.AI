@@ -19,7 +19,11 @@ fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
-                let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let key = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 flatten(&key, x, out);
             }
         }
@@ -84,7 +88,10 @@ pub const PRESETS: [(&str, usize, usize, usize, usize); 0] = [];
 
 impl Config {
     pub fn new(workspace: &Path) -> Config {
-        Config { workspace: workspace.to_path_buf(), flat: BTreeMap::new() }
+        Config {
+            workspace: workspace.to_path_buf(),
+            flat: BTreeMap::new(),
+        }
     }
 
     /// Read `<workspace>/config.json` (absent = all defaults).
@@ -92,8 +99,11 @@ impl Config {
         let mut c = Config::new(workspace);
         let p = workspace.join("config.json");
         if p.exists() {
-            let raw = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-            let v: Value = serde_json::from_str(&strip_json_comments(raw.trim_start_matches('\u{feff}'))).with_context(|| format!("parsing {}", p.display()))?;
+            let raw =
+                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+            let v: Value =
+                serde_json::from_str(&strip_json_comments(raw.trim_start_matches('\u{feff}')))
+                    .with_context(|| format!("parsing {}", p.display()))?;
             if !v.is_object() {
                 bail!("{} must contain a JSON object", p.display());
             }
@@ -113,12 +123,15 @@ impl Config {
 
     /// `--set key=value` style overrides (the value is parsed as JSON, falling back to a plain string).
     pub fn set(&mut self, key: &str, raw: &str) {
-        let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+        let v =
+            serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
         self.flat.insert(key.to_string(), v);
     }
 
     pub fn raw(&self, key: &str) -> Option<&Value> {
-        self.flat.get(key).filter(|v| !v.is_null() && (v.as_str() != Some("auto")))
+        self.flat
+            .get(key)
+            .filter(|v| !v.is_null() && (v.as_str() != Some("auto")))
     }
 
     pub fn f64(&self, key: &str, default: f64) -> f64 {
@@ -128,7 +141,11 @@ impl Config {
         self.raw(key).and_then(|v| v.as_f64())
     }
     pub fn opt_usize(&self, key: &str) -> Option<usize> {
-        self.raw(key).and_then(|v| v.as_u64().map(|x| x as usize).or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as usize)))
+        self.raw(key).and_then(|v| {
+            v.as_u64()
+                .map(|x| x as usize)
+                .or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as usize))
+        })
     }
     pub fn usize(&self, key: &str, default: usize) -> usize {
         self.opt_usize(key).unwrap_or(default)
@@ -137,10 +154,19 @@ impl Config {
         self.raw(key).and_then(|v| v.as_bool()).unwrap_or(default)
     }
     pub fn str(&self, key: &str, default: &str) -> String {
-        self.raw(key).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_else(|| default.to_string())
+        self.raw(key)
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| default.to_string())
     }
     pub fn list(&self, key: &str) -> Vec<String> {
-        self.raw(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default()
+        self.raw(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// A folder option (`paths.data`, ...), relative to the workspace unless absolute.
@@ -197,7 +223,10 @@ impl Config {
         self.list("generation.stop")
     }
     pub fn system_prompt(&self) -> Option<String> {
-        self.raw("assistant.system_prompt").and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty())
+        self.raw("assistant.system_prompt")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
     }
 
     pub fn dump(&self) -> Value {
@@ -206,6 +235,41 @@ impl Config {
             m.insert(k.clone(), v.clone());
         }
         Value::Object(m)
+    }
+
+    /// Persist a dotted key (e.g. `"server.token"`) into `<workspace>/config.json`, preserving existing keys.
+    pub fn persist_key(&self, dotted_key: &str, value: Value) -> Result<()> {
+        let p = self.workspace.join("config.json");
+        let mut root = if p.exists() {
+            let raw =
+                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+            serde_json::from_str::<Value>(&strip_json_comments(raw.trim_start_matches('\u{feff}')))
+                .unwrap_or_else(|_| Value::Object(Default::default()))
+        } else {
+            Value::Object(Default::default())
+        };
+        if !root.is_object() {
+            root = Value::Object(Default::default());
+        }
+        let parts: Vec<&str> = dotted_key.split('.').collect();
+        let mut cur = &mut root;
+        for (i, part) in parts.iter().enumerate() {
+            if i + 1 == parts.len() {
+                if let Some(obj) = cur.as_object_mut() {
+                    obj.insert((*part).to_string(), value.clone());
+                }
+            } else {
+                let obj = cur.as_object_mut().expect("object");
+                cur = obj
+                    .entry((*part).to_string())
+                    .or_insert_with(|| Value::Object(Default::default()));
+                if !cur.is_object() {
+                    *cur = Value::Object(Default::default());
+                }
+            }
+        }
+        std::fs::create_dir_all(&self.workspace)?;
+        dreams_core::fsx::write_json(&p, &root, true)
     }
 }
 
@@ -220,7 +284,11 @@ mod tests {
         std::fs::write(d.join("config.json"), r####"{"generation": {"temperature": 0.3, "top_k": "auto", "stop": ["###"]}, "paths": {"data": "mydata"}, "template": {"end_token": "<|eot|>"}}"####).unwrap();
         let mut c = Config::load(&d).unwrap();
         assert_eq!(c.temperature(), 0.3);
-        assert_eq!(c.top_k(), 50, "\"auto\" means: use the derived/default value");
+        assert_eq!(
+            c.top_k(),
+            50,
+            "\"auto\" means: use the derived/default value"
+        );
         assert_eq!(c.stop_strings(), vec!["###".to_string()]);
         assert_eq!(c.path("data"), d.join("mydata"));
         assert_eq!(c.path("models"), d.join("models"));
@@ -239,7 +307,10 @@ mod tests {
         let c = Config::load(&d).unwrap();
         assert_eq!(c.temperature(), 0.25);
         assert_eq!(c.f64("train.budget_minutes", 0.0), 5.0);
-        assert_eq!(c.stop_strings(), vec!["http://x//y".to_string(), "a\"//b".to_string()]);
+        assert_eq!(
+            c.stop_strings(),
+            vec!["http://x//y".to_string(), "a\"//b".to_string()]
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

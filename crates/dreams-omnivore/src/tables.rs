@@ -17,7 +17,12 @@ pub struct TableTask {
 const DELIMS: [char; 4] = [',', '\t', ';', '|'];
 
 pub fn looks_delimited(text: &str) -> bool {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(12).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(12)
+        .collect();
     if lines.len() < 3 {
         return false;
     }
@@ -28,7 +33,12 @@ pub fn looks_delimited(text: &str) -> bool {
 }
 
 pub fn find_delimiter(text: &str) -> Option<char> {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(20).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(20)
+        .collect();
     if lines.len() < 2 {
         return None;
     }
@@ -40,7 +50,7 @@ pub fn find_delimiter(text: &str) -> Option<char> {
         }
         let mode_count = counts.iter().filter(|&&c| c == counts[0]).count();
         let score = (mode_count as f64 / counts.len() as f64) * (counts[0] as f64).ln_1p();
-        if best.map_or(true, |(_, bs)| score > bs) && mode_count * 2 >= counts.len() {
+        if best.is_none_or(|(_, bs)| score > bs) && mode_count * 2 >= counts.len() {
             best = Some((d, score));
         }
     }
@@ -72,7 +82,8 @@ pub fn split_csv_line(line: &str, delim: char) -> Vec<String> {
 }
 
 pub fn build_table_task(name: &str, text: &str) -> Result<TableTask> {
-    let delim = find_delimiter(text).ok_or_else(|| anyhow::anyhow!("{name}: could not infer delimiter"))?;
+    let delim =
+        find_delimiter(text).ok_or_else(|| anyhow::anyhow!("{name}: could not infer delimiter"))?;
     let mut rows: Vec<Vec<String>> = text
         .lines()
         .map(str::trim)
@@ -127,7 +138,10 @@ pub fn build_table_task(name: &str, text: &str) -> Result<TableTask> {
         if is_num[tgt_col] {
             targets.push(r[tgt_col].parse::<f32>().unwrap_or(0.0));
         } else {
-            let idx = cat_maps[tgt_col].iter().position(|v| v == &r[tgt_col]).unwrap_or(0);
+            let idx = cat_maps[tgt_col]
+                .iter()
+                .position(|v| v == &r[tgt_col])
+                .unwrap_or(0);
             targets.push(idx as f32);
         }
     }

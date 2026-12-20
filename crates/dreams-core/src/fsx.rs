@@ -12,7 +12,10 @@ use std::time::Duration;
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn tmp_beside(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = format!(".tmp_{}_{}_{}", std::process::id(), n, name);
     match path.parent() {
@@ -29,7 +32,8 @@ pub fn write_bytes(path: &Path, data: &[u8]) -> Result<()> {
     }
     let tmp = tmp_beside(path);
     {
-        let mut f = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        let mut f =
+            fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
         f.write_all(data)?;
         f.sync_all()?;
     }
@@ -64,7 +68,11 @@ pub fn read_text(path: &Path) -> Result<String> {
 }
 
 pub fn write_json(path: &Path, v: &Value, pretty: bool) -> Result<()> {
-    let s = if pretty { serde_json::to_string_pretty(v)? } else { serde_json::to_string(v)? };
+    let s = if pretty {
+        serde_json::to_string_pretty(v)?
+    } else {
+        serde_json::to_string(v)?
+    };
     write_text(path, &s)
 }
 
@@ -80,7 +88,10 @@ pub fn append_jsonl(path: &Path, v: &Value) -> Result<()> {
             fs::create_dir_all(dir)?;
         }
     }
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     let mut line = serde_json::to_string(v)?;
     line.push('\n');
     f.write_all(line.as_bytes())?;

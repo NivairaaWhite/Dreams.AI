@@ -33,12 +33,22 @@ fn trim_row(prompt: &[u32], answer: &[u32], ctx: usize) -> (Vec<u32>, usize) {
     (ids, n_ans)
 }
 
-pub fn make_dpo_batch(seqs: &[(&[u32], &[u32])], coefs: &[f32], ctx: usize, pad: u32) -> Result<Batch> {
+pub fn make_dpo_batch(
+    seqs: &[(&[u32], &[u32])],
+    coefs: &[f32],
+    ctx: usize,
+    pad: u32,
+) -> Result<Batch> {
     if seqs.is_empty() || seqs.len() != coefs.len() {
         bail!("invalid DPO batch dimensions");
     }
     let rows: Vec<(Vec<u32>, usize)> = seqs.iter().map(|(p, a)| trim_row(p, a, ctx)).collect();
-    let l = rows.iter().map(|(r, _)| r.len().saturating_sub(1)).max().unwrap_or(0).max(1);
+    let l = rows
+        .iter()
+        .map(|(r, _)| r.len().saturating_sub(1))
+        .max()
+        .unwrap_or(0)
+        .max(1);
     let b = rows.len();
     let mut ids = vec![pad; b * l];
     let mut tgt = vec![0u32; b * l];
@@ -59,18 +69,38 @@ pub fn make_dpo_batch(seqs: &[(&[u32], &[u32])], coefs: &[f32], ctx: usize, pad:
             w[base + i] = coefs[row_idx];
         }
     }
-    Ok(Batch { b, t: l, ids, tgt, w, pos, seg })
+    Ok(Batch {
+        b,
+        t: l,
+        ids,
+        tgt,
+        w,
+        pos,
+        seg,
+    })
 }
 
-pub fn sequence_logprobs(model: &Model, pairs: &[PreferencePair], ctx: usize, pad: u32) -> Result<(Vec<f64>, Vec<f64>)> {
+pub fn sequence_logprobs(
+    model: &Model,
+    pairs: &[PreferencePair],
+    ctx: usize,
+    pad: u32,
+) -> Result<(Vec<f64>, Vec<f64>)> {
     let ones = vec![1.0f32; pairs.len()];
-    let c_seqs: Vec<(&[u32], &[u32])> = pairs.iter().map(|p| (p.prompt.as_slice(), p.chosen.as_slice())).collect();
-    let r_seqs: Vec<(&[u32], &[u32])> = pairs.iter().map(|p| (p.prompt.as_slice(), p.rejected.as_slice())).collect();
+    let c_seqs: Vec<(&[u32], &[u32])> = pairs
+        .iter()
+        .map(|p| (p.prompt.as_slice(), p.chosen.as_slice()))
+        .collect();
+    let r_seqs: Vec<(&[u32], &[u32])> = pairs
+        .iter()
+        .map(|p| (p.prompt.as_slice(), p.rejected.as_slice()))
+        .collect();
     let bc = make_dpo_batch(&c_seqs, &ones, ctx, pad)?;
     let br = make_dpo_batch(&r_seqs, &ones, ctx, pad)?;
     Ok((model.sequence_logprobs(&bc)?, model.sequence_logprobs(&br)?))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn dpo_grads(
     model: &Model,
     ref_chosen: &[f64],
@@ -104,10 +134,27 @@ pub fn dpo_grads(
     }
     let batch = make_dpo_batch(&seqs, &coefs, ctx, pad)?;
     let (_, grads, _) = model.loss_and_grads(&batch, 0.0, None)?;
-    let loss = z_vals.iter().map(|&z| if -z > 20.0 { -z } else { (1.0 + (-z).exp()).ln() }).sum::<f64>() / n;
+    let loss = z_vals
+        .iter()
+        .map(|&z| {
+            if -z > 20.0 {
+                -z
+            } else {
+                (1.0 + (-z).exp()).ln()
+            }
+        })
+        .sum::<f64>()
+        / n;
     let accuracy = z_vals.iter().filter(|&&z| z > 0.0).count() as f64 / n;
     let margin = z_vals.iter().sum::<f64>() / n;
-    Ok((grads, DpoStats { loss, accuracy, margin }))
+    Ok((
+        grads,
+        DpoStats {
+            loss,
+            accuracy,
+            margin,
+        },
+    ))
 }
 
 #[cfg(test)]

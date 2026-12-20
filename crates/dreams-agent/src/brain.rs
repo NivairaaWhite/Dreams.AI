@@ -17,6 +17,7 @@ use crate::util::{py_strip, take_chars};
 use anyhow::{anyhow, bail, Result};
 use dreams_core::generate::{Constraint, Generator, SampleParams};
 use dreams_core::tokenizer::{ChatTemplate, Msg};
+use dreams_core::turboquant::TqConfig;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
@@ -24,7 +25,13 @@ use std::sync::{Arc, OnceLock};
 pub trait Brain: Send {
     fn name(&self) -> String;
     /// The next turn as raw text. `pinned` = how many leading turns (the task and any earlier conversation) must never be trimmed away.
-    fn next(&mut self, system: &str, turns: &[Msg], tools: &ToolRegistry, pinned: usize) -> Result<String>;
+    fn next(
+        &mut self,
+        system: &str,
+        turns: &[Msg],
+        tools: &ToolRegistry,
+        pinned: usize,
+    ) -> Result<String>;
 }
 
 // ====================================================================================================================== scripted
@@ -42,7 +49,13 @@ pub struct ScriptedBrain {
 
 impl ScriptedBrain {
     pub fn new<S: Into<String>>(turns: Vec<S>) -> ScriptedBrain {
-        ScriptedBrain { script: turns.into_iter().map(|t| ScriptItem::Text(t.into())).collect(), i: 0 }
+        ScriptedBrain {
+            script: turns
+                .into_iter()
+                .map(|t| ScriptItem::Text(t.into()))
+                .collect(),
+            i: 0,
+        }
     }
 }
 
@@ -50,7 +63,13 @@ impl Brain for ScriptedBrain {
     fn name(&self) -> String {
         "scripted".into()
     }
-    fn next(&mut self, system: &str, turns: &[Msg], tools: &ToolRegistry, _pinned: usize) -> Result<String> {
+    fn next(
+        &mut self,
+        system: &str,
+        turns: &[Msg],
+        tools: &ToolRegistry,
+        _pinned: usize,
+    ) -> Result<String> {
         if self.i >= self.script.len() {
             bail!("the script has no more turns");
         }
@@ -71,7 +90,17 @@ pub trait LocalLm: Send + Sync {
     fn ctx(&self) -> usize;
     fn template(&self) -> Option<ChatTemplate>;
     /// Generate one reply under `constraint` (the constraint is fed every sampled token).
-    fn reply_constrained(&self, gen: &mut Generator, system: Option<&str>, turns: &[Msg], constraint: &mut dyn Constraint, sample: &SampleParams, max_new: usize, seed: Option<u64>) -> Result<()>;
+    #[allow(clippy::too_many_arguments)]
+    fn reply_constrained(
+        &self,
+        gen: &mut Generator,
+        system: Option<&str>,
+        turns: &[Msg],
+        constraint: &mut dyn Constraint,
+        sample: &SampleParams,
+        max_new: usize,
+        seed: Option<u64>,
+    ) -> Result<()>;
 }
 
 pub struct LocalBrain {
@@ -87,20 +116,63 @@ pub struct LocalBrain {
 
 impl LocalBrain {
     pub fn new(lm: Arc<dyn LocalLm>) -> LocalBrain {
-        LocalBrain { lm, sample: SampleParams { temperature: 0.2, top_k: 0, top_p: 1.0, rep_penalty: 1.0, rep_window: 0 }, max_new: None, seed: None, grounded: true, gen: Generator::new(), dead_ends: 0 }
+        LocalBrain {
+            lm,
+            sample: SampleParams {
+                temperature: 0.2,
+                top_k: 0,
+                top_p: 1.0,
+                rep_penalty: 1.0,
+                rep_window: 0,
+                ..SampleParams::default()
+            },
+            max_new: None,
+            seed: None,
+            grounded: true,
+            gen: Generator::new(),
+            dead_ends: 0,
+        }
+    }
+
+    pub fn with_kv_quant(lm: Arc<dyn LocalLm>, kv_quant: Option<TqConfig>) -> LocalBrain {
+        LocalBrain {
+            lm,
+            sample: SampleParams {
+                temperature: 0.2,
+                top_k: 0,
+                top_p: 1.0,
+                rep_penalty: 1.0,
+                rep_window: 0,
+                ..SampleParams::default()
+            },
+            max_new: None,
+            seed: None,
+            grounded: true,
+            gen: Generator::with_kv_quant(kv_quant),
+            dead_ends: 0,
+        }
     }
 }
 
 /// Trim `turns` so system + turns fit in `budget` tokens WITHOUT losing the first `pinned` turns (the task). The template's own trimming drops the
 /// OLDEST turns, which in a long run would drop the task itself; here the oldest *steps* go first, in assistant/observation pairs, and only then the
 /// task text is shortened.
-pub fn fit_turns(tpl: &ChatTemplate, system: Option<&str>, turns: &[Msg], pinned: usize, budget: usize) -> Vec<Msg> {
+pub fn fit_turns(
+    tpl: &ChatTemplate,
+    system: Option<&str>,
+    turns: &[Msg],
+    pinned: usize,
+    budget: usize,
+) -> Vec<Msg> {
     if turns.is_empty() {
         return Vec::new();
     }
     let head = tpl.header(system, budget / 2).0.len() as i64;
     let room = budget as i64 - head;
-    let lens: Vec<i64> = turns.iter().map(|t| tpl.turn(&t.role, &t.content).0.len() as i64).collect();
+    let lens: Vec<i64> = turns
+        .iter()
+        .map(|t| tpl.turn(&t.role, &t.content).0.len() as i64)
+        .collect();
     let pin = pinned.min(turns.len()).max(1);
     let pinned_len: i64 = lens[..pin].iter().sum();
     let mut tail: Vec<usize> = (pin..turns.len()).collect();
@@ -110,7 +182,11 @@ pub fn fit_turns(tpl: &ChatTemplate, system: Option<&str>, turns: &[Msg], pinned
     }
     let mut keep: Vec<Msg> = turns[..pin].to_vec();
     keep.extend(tail.iter().map(|&i| turns[i].clone()));
-    let total = |keep: &[Msg]| -> i64 { keep.iter().map(|t| tpl.turn(&t.role, &t.content).0.len() as i64).sum() };
+    let total = |keep: &[Msg]| -> i64 {
+        keep.iter()
+            .map(|t| tpl.turn(&t.role, &t.content).0.len() as i64)
+            .sum()
+    };
     let mut over = total(&keep) - room;
     let k = pin - 1;
     while over > 0 && keep[k].content.chars().count() > 20 {
@@ -128,24 +204,54 @@ impl Brain for LocalBrain {
         "local".into()
     }
 
-    fn next(&mut self, system: &str, turns: &[Msg], tools: &ToolRegistry, pinned: usize) -> Result<String> {
+    fn next(
+        &mut self,
+        system: &str,
+        turns: &[Msg],
+        tools: &ToolRegistry,
+        pinned: usize,
+    ) -> Result<String> {
         if !self.lm.ready() {
             bail!("no trained language model yet: train one first (`dreams chat train`)");
         }
-        let tpl = self.lm.template().ok_or_else(|| anyhow!("the language model has no chat template"))?;
+        let tpl = self
+            .lm
+            .template()
+            .ok_or_else(|| anyhow!("the language model has no chat template"))?;
         let ctx = self.lm.ctx();
         let max_new = 8usize.max(self.max_new.unwrap_or(ctx / 2).min(ctx / 2));
-        let turns = fit_turns(&tpl, Some(system), turns, pinned, ctx.saturating_sub(max_new + 1));
+        let turns = fit_turns(
+            &tpl,
+            Some(system),
+            turns,
+            pinned,
+            ctx.saturating_sub(max_new + 1),
+        );
         let ground = if self.grounded {
-            let text = turns.iter().filter(|t| t.role == "user").map(|t| t.content.as_str()).collect::<Vec<_>>().join("\n"); // the task and tool results, never the model's own words
+            let text = turns
+                .iter()
+                .filter(|t| t.role == "user")
+                .map(|t| t.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"); // the task and tool results, never the model's own words
             Some(Ground::from_text(&text))
         } else {
             None
         };
         let grammar = TurnGrammar::new(tools, true, true, ground).map_err(|e| anyhow!(e))?;
         let mut cons = ByteConstraint::new(tpl.tok.clone(), grammar, tpl.end_id);
-        if let Err(e) = self.lm.reply_constrained(&mut self.gen, Some(system), &turns, &mut cons, &self.sample, max_new, self.seed) {
-            if e.downcast_ref::<dreams_core::generate::ConstraintDeadEnd>().is_some() {
+        if let Err(e) = self.lm.reply_constrained(
+            &mut self.gen,
+            Some(system),
+            &turns,
+            &mut cons,
+            &self.sample,
+            max_new,
+            self.seed,
+        ) {
+            if e.downcast_ref::<dreams_core::generate::ConstraintDeadEnd>()
+                .is_some()
+            {
                 self.dead_ends += 1; // cannot happen for a byte-level vocabulary; counted so a test can say so
             } else {
                 return Err(e);
@@ -164,6 +270,9 @@ struct Rx {
     list: Regex,
     grep: Regex,
     read_kw: Regex,
+    vision_kw: Regex,
+    audio_kw: Regex,
+    devour_kw: Regex,
     path: Regex,
     datetime: Regex,
     search: Regex,
@@ -200,7 +309,10 @@ fn rx() -> &'static Rx {
             list: re(r"\b(list|show|what)\b.*\b(files|folders?|directory|directories)\b|^ls\b"),
             grep: re(r#"(?i)^(?:please\s+)?(?:grep|find|search for|look for)\s+["'“]?(.+?)["'”]?\s+in\s+(?:the\s+)?(?:files?|folder|directory|code|agent folder)\s*\??$"#),
             read_kw: re(r"\b(read|open|show|cat|print|display|contents? of|what(?:'s| is) in)\b"),
-            path: re(r"[\w\-./]+\.[A-Za-z0-9]{1,6}\b"),
+            vision_kw: re(r"\b(describe|inspect|ocr|vision|detect|identify|what(?:'s| is) in)\b.*\b(image|photo|picture|png|bmp|ppm)\b|\.(?:png|bmp|ppm)\b"),
+            audio_kw: re(r"\b(transcribe|stt|whistle|listen|audio|speech)\b.*\b(wav|audio|recording|sound|file)\b|\.wav\b"),
+            devour_kw: re(r"^(?:please\s+)?(?:devour|ingest)\s+(.+)$"),
+            path: re(r"(?:[A-Za-z]:[/\\])?[\w\-./\\]+\.[A-Za-z0-9]{1,6}\b"),
             datetime: re(r"^(?:what|which)?\s*(?:is\s+)?(?:the\s+)?(?:current\s+)?(?:date|time)\b|what time is it|what day is it"),
             search: re(r"(?is)^(?:please\s+)?(?:search(?: for| my notes for)?|look up|recall|what do (?:my )?notes (?:say|have) (?:about|on)|what do you (?:know|remember) about|find)\s+(.+?)\s*\??$"),
             lead: re(r"(?i)^(?:please\s+)?(?:what(?:'s| is| are)?|calculate|compute|evaluate|solve|work out|how much is|tell me)\s+"),
@@ -216,7 +328,9 @@ fn rx() -> &'static Rx {
 
 fn extract_math(task: &str) -> Option<String> {
     let r = rx();
-    let s0 = py_strip(task).trim_end_matches(['?', '.', '!', ' ']).to_lowercase();
+    let s0 = py_strip(task)
+        .trim_end_matches(['?', '.', '!', ' '])
+        .to_lowercase();
     let s = r.lead.replace(&s0, "").to_string();
     if let Some(m) = r.sqrt.captures(&s) {
         return Some(format!("sqrt({})", &m[1]));
@@ -230,7 +344,11 @@ fn extract_math(task: &str) -> Option<String> {
     }
     let s = py_strip(&s.replace([',', '='], "")).to_string();
     let mut cands: Vec<String> = vec![s.clone()];
-    cands.extend(r.math_cands.find_iter(&s).map(|m| py_strip(m.as_str()).to_string()));
+    cands.extend(
+        r.math_cands
+            .find_iter(&s)
+            .map(|m| py_strip(m.as_str()).to_string()),
+    );
     let mut uniq: Vec<String> = Vec::new();
     for c in cands {
         if !uniq.contains(&c) {
@@ -238,12 +356,8 @@ fn extract_math(task: &str) -> Option<String> {
         }
     }
     uniq.sort_by_key(|c| std::cmp::Reverse(c.chars().count())); // longest first (stable)
-    for c in uniq {
-        if r.has_digit.is_match(&c) && r.has_op.is_match(&c) && safe_eval(&c).is_ok() {
-            return Some(c);
-        }
-    }
-    None
+    uniq.into_iter()
+        .find(|c| r.has_digit.is_match(c) && r.has_op.is_match(c) && safe_eval(c).is_ok())
 }
 
 /// Pattern-based controller: pick ONE tool for the request, then answer from its result. Honest scope: it recognises the request shapes below and
@@ -260,7 +374,13 @@ impl RouterBrain {
         let r = rx();
         let t = py_strip(task);
         let low = t.to_lowercase();
-        let pick = |name: &str, args: Value| -> Option<(String, Value)> { if names.iter().any(|n| n == name) { Some((name.to_string(), args)) } else { None } };
+        let pick = |name: &str, args: Value| -> Option<(String, Value)> {
+            if names.iter().any(|n| n == name) {
+                Some((name.to_string(), args))
+            } else {
+                None
+            }
+        };
         // a file write is checked before a note: `save "x" into a.txt` is a write, `save that x` is a note
         if let Some(m) = r.write.captures(t) {
             return pick("write_file", json!({"path": &m[2], "content": &m[1]}));
@@ -272,11 +392,30 @@ impl RouterBrain {
         }
         if let Some(u) = r.url.find(t) {
             if r.fetch_kw.is_match(&low) {
-                return pick("fetch_url", json!({"url": u.as_str().trim_end_matches(['.', ',', ';'])}));
+                return pick(
+                    "fetch_url",
+                    json!({"url": u.as_str().trim_end_matches(['.', ',', ';'])}),
+                );
             }
         }
         if r.list.is_match(&low) {
             return pick("list_dir", json!({}));
+        }
+        if let Some(m) = r.devour_kw.captures(t) {
+            let p = py_strip(&m[1]).trim_matches(['"', '\'']).to_string();
+            if !p.is_empty() {
+                return pick("devour", json!({"path": p}));
+            }
+        }
+        if r.audio_kw.is_match(&low) {
+            if let Some(pm) = r.path.find(t) {
+                return pick("audio_transcribe", json!({"path": pm.as_str()}));
+            }
+        }
+        if r.vision_kw.is_match(&low) {
+            if let Some(pm) = r.path.find(t) {
+                return pick("vision_describe", json!({"path": pm.as_str()}));
+            }
         }
         if let Some(m) = r.grep.captures(t) {
             return pick("grep", json!({"text": &m[1]}));
@@ -306,7 +445,11 @@ impl RouterBrain {
     /// The answer, from the last observation.
     fn answer(&self, steps: &[Msg]) -> String {
         let obs = &steps[steps.len() - 1].content;
-        let call = if steps.len() >= 2 { steps[steps.len() - 2].content.as_str() } else { "" };
+        let call = if steps.len() >= 2 {
+            steps[steps.len() - 2].content.as_str()
+        } else {
+            ""
+        };
         let ok = obs.starts_with("OBSERVATION: ");
         let body: &str = if ok {
             &obs["OBSERVATION: ".len()..]
@@ -336,10 +479,23 @@ impl Brain for RouterBrain {
         "router".into()
     }
 
-    fn next(&mut self, _system: &str, turns: &[Msg], tools: &ToolRegistry, pinned: usize) -> Result<String> {
+    fn next(
+        &mut self,
+        _system: &str,
+        turns: &[Msg],
+        tools: &ToolRegistry,
+        pinned: usize,
+    ) -> Result<String> {
         let pinned = pinned.max(1).min(turns.len().max(1));
-        let task = turns.get(pinned - 1).map(|t| t.content.as_str()).unwrap_or("");
-        let steps = if turns.len() > pinned { &turns[pinned..] } else { &[][..] };
+        let task = turns
+            .get(pinned - 1)
+            .map(|t| t.content.as_str())
+            .unwrap_or("");
+        let steps = if turns.len() > pinned {
+            &turns[pinned..]
+        } else {
+            &[][..]
+        };
         if !steps.is_empty() {
             return Ok(self.answer(steps));
         }
@@ -357,10 +513,22 @@ mod tests {
     #[test]
     fn math_extraction() {
         assert_eq!(extract_math("what is 17*23?").as_deref(), Some("17*23"));
-        assert_eq!(extract_math("What's 15 percent of 80?").as_deref(), Some("80*15/100"));
-        assert_eq!(extract_math("calculate 12 plus 30").as_deref(), Some("12 + 30"));
-        assert_eq!(extract_math("square root of 81").as_deref(), Some("sqrt(81)"));
-        assert_eq!(extract_math("what is 2 to the power of 8").as_deref(), Some("2 ** 8"));
+        assert_eq!(
+            extract_math("What's 15 percent of 80?").as_deref(),
+            Some("80*15/100")
+        );
+        assert_eq!(
+            extract_math("calculate 12 plus 30").as_deref(),
+            Some("12 + 30")
+        );
+        assert_eq!(
+            extract_math("square root of 81").as_deref(),
+            Some("sqrt(81)")
+        );
+        assert_eq!(
+            extract_math("what is 2 to the power of 8").as_deref(),
+            Some("2 ** 8")
+        );
         assert_eq!(extract_math("tell me a joke"), None);
     }
 }

@@ -57,7 +57,11 @@ fn decode_ppm(bytes: &[u8]) -> Result<RgbImage> {
     if data.len() < w * h * 3 {
         bail!("truncated PPM pixel data");
     }
-    Ok(RgbImage { width: w, height: h, rgb: data[..w * h * 3].to_vec() })
+    Ok(RgbImage {
+        width: w,
+        height: h,
+        rgb: data[..w * h * 3].to_vec(),
+    })
 }
 
 fn decode_bmp(bytes: &[u8]) -> Result<RgbImage> {
@@ -147,8 +151,16 @@ fn decode_png(bytes: &[u8]) -> Result<RgbImage> {
         let row_off = y * stride;
         for x in 0..stride {
             let a = if x >= ch { recon[row_off + x - ch] } else { 0 };
-            let b = if y > 0 { recon[row_off - stride + x] } else { 0 };
-            let c = if y > 0 && x >= ch { recon[row_off - stride + x - ch] } else { 0 };
+            let b = if y > 0 {
+                recon[row_off - stride + x]
+            } else {
+                0
+            };
+            let c = if y > 0 && x >= ch {
+                recon[row_off - stride + x - ch]
+            } else {
+                0
+            };
             let v = match filter {
                 0 => src[x],
                 1 => src[x].wrapping_add(a),

@@ -81,7 +81,14 @@ pub struct GptConfig {
 }
 
 impl GptConfig {
-    pub fn new(vocab: usize, d_model: usize, n_layer: usize, n_head: usize, ffn: usize, ctx: usize) -> GptConfig {
+    pub fn new(
+        vocab: usize,
+        d_model: usize,
+        n_layer: usize,
+        n_head: usize,
+        ffn: usize,
+        ctx: usize,
+    ) -> GptConfig {
         GptConfig {
             vocab,
             d_model,
@@ -111,16 +118,30 @@ impl GptConfig {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.vocab == 0 || self.d_model == 0 || self.n_layer == 0 || self.n_head == 0 || self.ffn == 0 || self.ctx == 0 {
+        if self.vocab == 0
+            || self.d_model == 0
+            || self.n_layer == 0
+            || self.n_head == 0
+            || self.ffn == 0
+            || self.ctx == 0
+        {
             bail!("vocab, d_model, n_layer, n_head, ffn and ctx must all be positive");
         }
         if self.n_experts < 1 || self.top_k < 1 || self.top_k > self.n_experts {
-            bail!("need n_experts >= 1 and 1 <= top_k <= n_experts (got {}, {})", self.n_experts, self.top_k);
+            bail!(
+                "need n_experts >= 1 and 1 <= top_k <= n_experts (got {}, {})",
+                self.n_experts,
+                self.top_k
+            );
         }
-        if self.d_model % self.n_head != 0 {
-            bail!("d_model {} must be divisible by n_head {}", self.d_model, self.n_head);
+        if !self.d_model.is_multiple_of(self.n_head) {
+            bail!(
+                "d_model {} must be divisible by n_head {}",
+                self.d_model,
+                self.n_head
+            );
         }
-        if (self.d_model / self.n_head) % 2 != 0 {
+        if !(self.d_model / self.n_head).is_multiple_of(2) {
             bail!("head_dim must be even (rotary embeddings rotate pairs)");
         }
         Ok(())
@@ -174,7 +195,12 @@ pub fn layout(c: &GptConfig) -> (Vec<String>, Vec<Vec<usize>>, Ix) {
         let wo = push(&mut names, &mut shapes, format!("b{l}.wo"), vec![d, d]);
         let n2 = push(&mut names, &mut shapes, format!("b{l}.n2"), vec![d]);
         let ffn = if c.n_experts > 1 {
-            let rt = push(&mut names, &mut shapes, format!("b{l}.rt"), vec![d, c.n_experts]);
+            let rt = push(
+                &mut names,
+                &mut shapes,
+                format!("b{l}.rt"),
+                vec![d, c.n_experts],
+            );
             let mut experts = Vec::new();
             for j in 0..c.n_experts {
                 let wg = push(&mut names, &mut shapes, format!("b{l}.e{j}.wg"), vec![d, f]);
@@ -189,11 +215,37 @@ pub fn layout(c: &GptConfig) -> (Vec<String>, Vec<Vec<usize>>, Ix) {
             let wd = push(&mut names, &mut shapes, format!("b{l}.wd"), vec![f, d]);
             FfnIx::Dense { wg, wu, wd }
         };
-        layers.push(LayerIx { n1, wq, wk, wv, wo, n2, ffn });
+        layers.push(LayerIx {
+            n1,
+            wq,
+            wk,
+            wv,
+            wo,
+            n2,
+            ffn,
+        });
     }
     let nf = push(&mut names, &mut shapes, "nf".into(), vec![d]);
-    let lm_head = if !c.tie { Some(push(&mut names, &mut shapes, "lm_head".into(), vec![c.vocab, d])) } else { None };
-    (names, shapes, Ix { tok_emb, nf, lm_head, layers })
+    let lm_head = if !c.tie {
+        Some(push(
+            &mut names,
+            &mut shapes,
+            "lm_head".into(),
+            vec![c.vocab, d],
+        ))
+    } else {
+        None
+    };
+    (
+        names,
+        shapes,
+        Ix {
+            tok_emb,
+            nf,
+            lm_head,
+            layers,
+        },
+    )
 }
 
 /// (total parameters, non-embedding parameters)
@@ -228,10 +280,20 @@ impl Batch {
         if n == 0 {
             bail!("empty batch");
         }
-        if self.ids.len() != n || self.tgt.len() != n || self.w.len() != n || self.pos.len() != n || self.seg.len() != n {
+        if self.ids.len() != n
+            || self.tgt.len() != n
+            || self.w.len() != n
+            || self.pos.len() != n
+            || self.seg.len() != n
+        {
             bail!("batch arrays must all have b*t = {n} entries");
         }
-        if self.ids.iter().chain(self.tgt.iter()).any(|&i| i as usize >= c.vocab) {
+        if self
+            .ids
+            .iter()
+            .chain(self.tgt.iter())
+            .any(|&i| i as usize >= c.vocab)
+        {
             bail!("a token id is outside the vocabulary (size {})", c.vocab);
         }
         if self.pos.iter().any(|&p| p as usize >= rope_len) {
@@ -267,7 +329,11 @@ pub(crate) struct MoeCache {
 }
 
 enum FfnCache {
-    Dense { a: Vec<f32>, b: Vec<f32>, h: Vec<f32> },
+    Dense {
+        a: Vec<f32>,
+        b: Vec<f32>,
+        h: Vec<f32>,
+    },
     Moe(Option<MoeCache>),
 }
 
@@ -312,14 +378,29 @@ pub(crate) fn silu_mul(a: &[f32], b: &[f32]) -> Vec<f32> {
 
 fn drop_mask(rng: &mut Rng, n: usize, p: f32) -> Vec<f32> {
     let keep = 1.0 / (1.0 - p);
-    (0..n).map(|_| if (rng.f64() as f32) >= p { keep } else { 0.0 }).collect()
+    (0..n)
+        .map(|_| if (rng.f64() as f32) >= p { keep } else { 0.0 })
+        .collect()
 }
 
 impl Model {
-    fn assemble(cfg: GptConfig, names: Vec<String>, shapes: Vec<Vec<usize>>, p: Vec<Vec<f32>>, ix: Ix) -> Model {
+    fn assemble(
+        cfg: GptConfig,
+        names: Vec<String>,
+        shapes: Vec<Vec<usize>>,
+        p: Vec<Vec<f32>>,
+        ix: Ix,
+    ) -> Model {
         let rscale = RopeScale::from_config(&cfg.rope_scale_type, cfg.rope_scale_factor);
         let rope = Rope::new_scaled(cfg.head_dim(), cfg.ctx + 1, cfg.rope_theta, rscale);
-        Model { cfg, names, shapes, p, ix, rope }
+        Model {
+            cfg,
+            names,
+            shapes,
+            p,
+            ix,
+            rope,
+        }
     }
 
     /// Random initialisation (normal, std `init_std`; residual projections scaled by 1/sqrt(2*n_layer); norms = 1).
@@ -334,7 +415,11 @@ impl Model {
             if name.ends_with(".n1") || name.ends_with(".n2") || name == "nf" {
                 p.push(vec![1.0f32; n]);
             } else {
-                let scale = if name.ends_with(".wo") || name.ends_with(".wd") { res_scale } else { 1.0 };
+                let scale = if name.ends_with(".wo") || name.ends_with(".wd") {
+                    res_scale
+                } else {
+                    1.0
+                };
                 let std = init_std * scale;
                 p.push((0..n).map(|_| (rng.normal() * std) as f32).collect());
             }
@@ -348,10 +433,17 @@ impl Model {
         let (names, shapes, ix) = layout(&cfg);
         let mut p = Vec::with_capacity(names.len());
         for (name, shp) in names.iter().zip(&shapes) {
-            let v = map.remove(name).ok_or_else(|| anyhow!("parameter '{name}' is missing"))?;
+            let v = map
+                .remove(name)
+                .ok_or_else(|| anyhow!("parameter '{name}' is missing"))?;
             let want: usize = shp.iter().product();
             if v.len() != want {
-                bail!("parameter '{name}' has {} values, expected {} (shape {:?})", v.len(), want, shp);
+                bail!(
+                    "parameter '{name}' has {} values, expected {} (shape {:?})",
+                    v.len(),
+                    want,
+                    shp
+                );
             }
             p.push(v);
         }
@@ -379,18 +471,31 @@ impl Model {
 
     pub fn load(path: &Path) -> Result<(Model, serde_json::Value)> {
         let mut map = npz::load_npz_map(path)?;
-        let meta_arr = map.remove("__meta__").ok_or_else(|| anyhow!("{} has no __meta__ entry: not a Dreams checkpoint", path.display()))?;
-        let raw = meta_arr.as_bytes().ok_or_else(|| anyhow!("__meta__ is not a byte array"))?;
-        let info: serde_json::Value = serde_json::from_slice(raw).context("parsing checkpoint metadata")?;
-        let cfg: GptConfig = serde_json::from_value(info["config"].clone()).context("parsing checkpoint config")?;
+        let meta_arr = map.remove("__meta__").ok_or_else(|| {
+            anyhow!(
+                "{} has no __meta__ entry: not a Dreams checkpoint",
+                path.display()
+            )
+        })?;
+        let raw = meta_arr
+            .as_bytes()
+            .ok_or_else(|| anyhow!("__meta__ is not a byte array"))?;
+        let info: serde_json::Value =
+            serde_json::from_slice(raw).context("parsing checkpoint metadata")?;
+        let cfg: GptConfig =
+            serde_json::from_value(info["config"].clone()).context("parsing checkpoint config")?;
         let mut params = HashMap::new();
         for (k, v) in map {
             if let Some(name) = k.strip_prefix("p.") {
                 params.insert(name.to_string(), v.to_f32());
             }
         }
-        let model = Model::from_named(cfg, params).with_context(|| format!("loading {}", path.display()))?;
-        Ok((model, info.get("meta").cloned().unwrap_or(serde_json::Value::Null)))
+        let model = Model::from_named(cfg, params)
+            .with_context(|| format!("loading {}", path.display()))?;
+        Ok((
+            model,
+            info.get("meta").cloned().unwrap_or(serde_json::Value::Null),
+        ))
     }
 
     // ---- forward -----------------------------------------------------------------------------------------------------
@@ -402,7 +507,13 @@ impl Model {
         });
     }
 
-    fn forward(&self, batch: &Batch, keep: bool, dropout: f32, mut rng: Option<&mut Rng>) -> Result<(Vec<f32>, FwdCtx)> {
+    fn forward(
+        &self,
+        batch: &Batch,
+        keep: bool,
+        dropout: f32,
+        mut rng: Option<&mut Rng>,
+    ) -> Result<(Vec<f32>, FwdCtx)> {
         let c = &self.cfg;
         batch.check(c, self.rope.len)?;
         let (b, t) = (batch.b, batch.t);
@@ -475,24 +586,60 @@ impl Model {
             };
             let x_new: Vec<f32> = x_mid.iter().zip(&mlp).map(|(a, b)| a + b).collect();
             if keep {
-                layers.push(LayerCache { xh1, inv1, n1, q: qh, k: kh, v: vh, aof, m1, xh2, inv2, n2, ffn: ffn_cache, m2 });
+                layers.push(LayerCache {
+                    xh1,
+                    inv1,
+                    n1,
+                    q: qh,
+                    k: kh,
+                    v: vh,
+                    aof,
+                    m1,
+                    xh2,
+                    inv2,
+                    n2,
+                    ffn: ffn_cache,
+                    m2,
+                });
             }
             x = x_new;
         }
         let (xf, xhf, invf) = rms_forward(&x, &self.p[self.ix.nf], n, d, eps);
-        Ok((xf, FwdCtx { layers, xhf, invf, aux: aux_total }))
+        Ok((
+            xf,
+            FwdCtx {
+                layers,
+                xhf,
+                invf,
+                aux: aux_total,
+            },
+        ))
     }
 
     // ---- loss head ---------------------------------------------------------------------------------------------------
     /// Weighted NLL over the rows with w != 0, in chunks. Returns (sum w*nll, sum nll, rows, dxf, dE).
-    fn head(&self, xf: &[f32], tgt: &[u32], w: &[f32], want_grad: bool) -> (f64, f64, usize, Option<Vec<f32>>, Option<Vec<f32>>) {
+    fn head(
+        &self,
+        xf: &[f32],
+        tgt: &[u32],
+        w: &[f32],
+        want_grad: bool,
+    ) -> (f64, f64, usize, Option<Vec<f32>>, Option<Vec<f32>>) {
         let c = &self.cfg;
         let (d, v) = (c.d_model, c.vocab);
         let n = w.len();
         let e = self.embedding();
         let sel: Vec<usize> = (0..n).filter(|&i| w[i] != 0.0).collect();
-        let mut dxf = if want_grad { Some(vec![0f32; n * d]) } else { None };
-        let mut de = if want_grad { Some(vec![0f32; v * d]) } else { None };
+        let mut dxf = if want_grad {
+            Some(vec![0f32; n * d])
+        } else {
+            None
+        };
+        let mut de = if want_grad {
+            Some(vec![0f32; v * d])
+        } else {
+            None
+        };
         if sel.is_empty() {
             return (0.0, 0.0, 0, dxf, de);
         }
@@ -561,7 +708,7 @@ impl Model {
         let (d, v) = (c.d_model, c.vocab);
         let e = self.embedding();
         let mut out = vec![0.0f64; batch.b];
-        for r in 0..batch.b {
+        for (r, slot) in out.iter_mut().enumerate() {
             let mut sum = 0.0f64;
             for t in 0..batch.t {
                 let idx = r * batch.t + t;
@@ -580,19 +727,28 @@ impl Model {
                 let lp = (lg[tg] - mx) as f64 - z.ln();
                 sum += wi * lp;
             }
-            out[r] = sum;
+            *slot = sum;
         }
         Ok(out)
     }
 
     /// Clone parameters into a name -> tensor map.
     pub fn named_params(&self) -> HashMap<String, Vec<f32>> {
-        self.names.iter().cloned().zip(self.p.iter().cloned()).collect()
+        self.names
+            .iter()
+            .cloned()
+            .zip(self.p.iter().cloned())
+            .collect()
     }
 
     // ---- loss + gradients --------------------------------------------------------------------------------------------
     /// Returns (weighted loss incl. the MoE balancing term, gradients (same order as `self.p`), info).
-    pub fn loss_and_grads(&self, batch: &Batch, dropout: f32, rng: Option<&mut Rng>) -> Result<(f64, Vec<Vec<f32>>, LossInfo)> {
+    pub fn loss_and_grads(
+        &self,
+        batch: &Batch,
+        dropout: f32,
+        rng: Option<&mut Rng>,
+    ) -> Result<(f64, Vec<Vec<f32>>, LossInfo)> {
         let c = &self.cfg;
         let (xf, ctx) = self.forward(batch, true, dropout, rng)?;
         let (b, t) = (batch.b, batch.t);
@@ -601,7 +757,14 @@ impl Model {
         let (loss_w, loss_u, nsel, dxf, de_head) = self.head(&xf, &batch.tgt, &batch.w, true);
         let loss = loss_w + ctx.aux;
         let mut grads: Vec<Vec<f32>> = self.p.iter().map(|v| vec![0f32; v.len()]).collect();
-        let (mut dx, dnf) = rms_backward(&dxf.unwrap(), &self.p[self.ix.nf], &ctx.xhf, &ctx.invf, n, d);
+        let (mut dx, dnf) = rms_backward(
+            &dxf.unwrap(),
+            &self.p[self.ix.nf],
+            &ctx.xhf,
+            &ctx.invf,
+            n,
+            d,
+        );
         grads[self.ix.nf] = dnf;
         let scale = 1.0 / (hd as f32).sqrt();
         let pos: Vec<usize> = batch.pos.iter().map(|&x| x as usize).collect();
@@ -632,7 +795,9 @@ impl Model {
                     matmul_nt(&db, &self.p[*wu], &mut dn2, n, f, d, true);
                 }
                 (FfnIx::Moe { rt, experts }, FfnCache::Moe(Some(mc))) => {
-                    moe_backward(c, &self.p, *rt, experts, &dmf, &ly.n2, mc, n, &mut grads, &mut dn2);
+                    moe_backward(
+                        c, &self.p, *rt, experts, &dmf, &ly.n2, mc, n, &mut grads, &mut dn2,
+                    );
                 }
                 _ => bail!("internal error: feed-forward cache does not match the layer type"),
             }
@@ -651,7 +816,9 @@ impl Model {
             let mut dq = vec![0f32; b * h * t * hd];
             let mut dk = vec![0f32; b * h * t * hd];
             let mut dv = vec![0f32; b * h * t * hd];
-            attn_backward_all(&ly.q, &ly.k, &ly.v, &daoh, &batch.seg, h, t, hd, scale, &mut dq, &mut dk, &mut dv);
+            attn_backward_all(
+                &ly.q, &ly.k, &ly.v, &daoh, &batch.seg, h, t, hd, scale, &mut dq, &mut dk, &mut dv,
+            );
             self.rope_heads(&mut dq, &pos, h, t, hd, true);
             self.rope_heads(&mut dk, &pos, h, t, hd, true);
             let dqf = from_heads(&dq, b, t, h, hd);
@@ -670,7 +837,10 @@ impl Model {
         }
         let head_ix = self.ix.lm_head.unwrap_or(self.ix.tok_emb);
         let de = de_head.unwrap();
-        grads[head_ix].iter_mut().zip(&de).for_each(|(g, x)| *g += *x);
+        grads[head_ix]
+            .iter_mut()
+            .zip(&de)
+            .for_each(|(g, x)| *g += *x);
         let te = &mut grads[self.ix.tok_emb];
         for (i, &id) in batch.ids.iter().enumerate() {
             let id = id as usize;
@@ -678,22 +848,57 @@ impl Model {
                 te[id * d + j] += dx[i * d + j];
             }
         }
-        Ok((loss, grads, LossInfo { nll_sum: loss_u, n: nsel }))
+        Ok((
+            loss,
+            grads,
+            LossInfo {
+                nll_sum: loss_u,
+                n: nsel,
+            },
+        ))
     }
 }
 
 // ------------------------------------------------------------------------------------------------ attention kernels (with backward recomputation)
 
-fn attn_forward_all(q: &[f32], k: &[f32], v: &[f32], seg: &[u32], h: usize, t: usize, hd: usize, scale: f32, ao: &mut [f32]) {
+fn attn_forward_all(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    seg: &[u32],
+    h: usize,
+    t: usize,
+    hd: usize,
+    scale: f32,
+    ao: &mut [f32],
+) {
     ao.par_chunks_mut(t * hd).enumerate().for_each(|(bh, ac)| {
         let bi = bh / h;
         let r = bh * t * hd..(bh + 1) * t * hd;
-        attn_block_forward(&q[r.clone()], &k[r.clone()], &v[r], &seg[bi * t..(bi + 1) * t], t, hd, scale, ac);
+        attn_block_forward(
+            &q[r.clone()],
+            &k[r.clone()],
+            &v[r],
+            &seg[bi * t..(bi + 1) * t],
+            t,
+            hd,
+            scale,
+            ac,
+        );
     });
 }
 
 /// One (batch, head) block. Uses O(t) row scratch rather than O(t^2) per layer.
-fn attn_block_forward(q: &[f32], k: &[f32], v: &[f32], seg: &[u32], t: usize, hd: usize, scale: f32, ao: &mut [f32]) {
+fn attn_block_forward(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    seg: &[u32],
+    t: usize,
+    hd: usize,
+    scale: f32,
+    ao: &mut [f32],
+) {
     let mut prow = vec![0f32; t];
     for i in 0..t {
         let qi = &q[i * hd..(i + 1) * hd];
@@ -729,15 +934,56 @@ fn attn_block_forward(q: &[f32], k: &[f32], v: &[f32], seg: &[u32], t: usize, hd
     }
 }
 
-fn attn_backward_all(q: &[f32], k: &[f32], v: &[f32], dao: &[f32], seg: &[u32], h: usize, t: usize, hd: usize, scale: f32, dq: &mut [f32], dk: &mut [f32], dv: &mut [f32]) {
-    dq.par_chunks_mut(t * hd).zip(dk.par_chunks_mut(t * hd)).zip(dv.par_chunks_mut(t * hd)).enumerate().for_each(|(bh, ((dqc, dkc), dvc))| {
-        let bi = bh / h;
-        let r = bh * t * hd..(bh + 1) * t * hd;
-        attn_block_backward(&q[r.clone()], &k[r.clone()], &v[r.clone()], &dao[r], &seg[bi * t..(bi + 1) * t], t, hd, scale, dqc, dkc, dvc);
-    });
+fn attn_backward_all(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    dao: &[f32],
+    seg: &[u32],
+    h: usize,
+    t: usize,
+    hd: usize,
+    scale: f32,
+    dq: &mut [f32],
+    dk: &mut [f32],
+    dv: &mut [f32],
+) {
+    dq.par_chunks_mut(t * hd)
+        .zip(dk.par_chunks_mut(t * hd))
+        .zip(dv.par_chunks_mut(t * hd))
+        .enumerate()
+        .for_each(|(bh, ((dqc, dkc), dvc))| {
+            let bi = bh / h;
+            let r = bh * t * hd..(bh + 1) * t * hd;
+            attn_block_backward(
+                &q[r.clone()],
+                &k[r.clone()],
+                &v[r.clone()],
+                &dao[r],
+                &seg[bi * t..(bi + 1) * t],
+                t,
+                hd,
+                scale,
+                dqc,
+                dkc,
+                dvc,
+            );
+        });
 }
 
-fn attn_block_backward(q: &[f32], k: &[f32], v: &[f32], dao: &[f32], seg: &[u32], t: usize, hd: usize, scale: f32, dq: &mut [f32], dk: &mut [f32], dv: &mut [f32]) {
+fn attn_block_backward(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    dao: &[f32],
+    seg: &[u32],
+    t: usize,
+    hd: usize,
+    scale: f32,
+    dq: &mut [f32],
+    dk: &mut [f32],
+    dv: &mut [f32],
+) {
     let mut prow = vec![0f32; t];
     let mut dp = vec![0f32; t];
     for i in 0..t {
@@ -796,7 +1042,15 @@ fn attn_block_backward(q: &[f32], k: &[f32], v: &[f32], dao: &[f32], seg: &[u32]
 /// soft-maxed into gates summing to 1, and the output is the gate-weighted sum of the chosen SwiGLU experts' outputs. Identical experts
 /// therefore give exactly the dense feed-forward's output whatever the router says (that is what makes `grow.to_moe` function-preserving).
 /// Returns (output, cache when `keep`, auxiliary load-balancing loss when `keep`).
-pub(crate) fn moe_forward(c: &GptConfig, p: &[Vec<f32>], rt: usize, experts: &[[usize; 3]], n2f: &[f32], n: usize, keep: bool) -> (Vec<f32>, Option<MoeCache>, f64) {
+pub(crate) fn moe_forward(
+    c: &GptConfig,
+    p: &[Vec<f32>],
+    rt: usize,
+    experts: &[[usize; 3]],
+    n2f: &[f32],
+    n: usize,
+    keep: bool,
+) -> (Vec<f32>, Option<MoeCache>, f64) {
     let (e, kk, d, f) = (c.n_experts, c.top_k, c.d_model, c.ffn);
     let mut g = vec![0f32; n * e];
     matmul(n2f, &p[rt], &mut g, n, d, e, false);
@@ -806,13 +1060,21 @@ pub(crate) fn moe_forward(c: &GptConfig, p: &[Vec<f32>], rt: usize, experts: &[[
         let row = &g[r * e..(r + 1) * e];
         let sel: Vec<usize> = if kk < e {
             let mut o: Vec<usize> = (0..e).collect();
-            o.sort_by(|&a, &b| row[b].partial_cmp(&row[a]).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
+            o.sort_by(|&a, &b| {
+                row[b]
+                    .partial_cmp(&row[a])
+                    .unwrap_or(Ordering::Equal)
+                    .then(a.cmp(&b))
+            });
             o.truncate(kk);
             o
         } else {
             (0..e).collect()
         };
-        let mx = sel.iter().map(|&j| row[j]).fold(f32::NEG_INFINITY, f32::max);
+        let mx = sel
+            .iter()
+            .map(|&j| row[j])
+            .fold(f32::NEG_INFINITY, f32::max);
         let mut z = 0f32;
         for (s, &j) in sel.iter().enumerate() {
             idx[r * kk + s] = j;
@@ -857,7 +1119,15 @@ pub(crate) fn moe_forward(c: &GptConfig, p: &[Vec<f32>], rt: usize, experts: &[[
             }
         }
         if keep {
-            caches.push(Some(ExpertCache { rows: list.iter().map(|x| x.0).collect(), slot: list.iter().map(|x| x.1).collect(), xj, a, b, h, y }));
+            caches.push(Some(ExpertCache {
+                rows: list.iter().map(|x| x.0).collect(),
+                slot: list.iter().map(|x| x.1).collect(),
+                xj,
+                a,
+                b,
+                h,
+                y,
+            }));
         } else {
             caches.push(None);
         }
@@ -892,13 +1162,38 @@ pub(crate) fn moe_forward(c: &GptConfig, p: &[Vec<f32>], rt: usize, experts: &[[
         fcount[j] += 1.0;
     }
     fcount.iter_mut().for_each(|x| *x /= (n * kk) as f32);
-    let aux = if c.moe_aux != 0.0 { c.moe_aux * e as f64 * (0..e).map(|j| fcount[j] as f64 * mean[j]).sum::<f64>() } else { 0.0 };
-    (out, Some(MoeCache { idx, w, experts: caches, p: pm, f: fcount }), aux)
+    let aux = if c.moe_aux != 0.0 {
+        c.moe_aux * e as f64 * (0..e).map(|j| fcount[j] as f64 * mean[j]).sum::<f64>()
+    } else {
+        0.0
+    };
+    (
+        out,
+        Some(MoeCache {
+            idx,
+            w,
+            experts: caches,
+            p: pm,
+            f: fcount,
+        }),
+        aux,
+    )
 }
 
 /// Gradient of [`moe_forward`] (and of its load-balancing loss) w.r.t. its input and parameters. Adds into `grads` and `dn2`.
 #[allow(clippy::too_many_arguments)]
-fn moe_backward(c: &GptConfig, p: &[Vec<f32>], rt: usize, experts: &[[usize; 3]], dmf: &[f32], n2f: &[f32], mc: &MoeCache, n: usize, grads: &mut [Vec<f32>], dn2: &mut [f32]) {
+fn moe_backward(
+    c: &GptConfig,
+    p: &[Vec<f32>],
+    rt: usize,
+    experts: &[[usize; 3]],
+    dmf: &[f32],
+    n2f: &[f32],
+    mc: &MoeCache,
+    n: usize,
+    grads: &mut [Vec<f32>],
+    dn2: &mut [f32],
+) {
     let (e, kk, d, f) = (c.n_experts, c.top_k, c.d_model, c.ffn);
     let mut dw = vec![0f32; n * kk];
     for (j, ex) in mc.experts.iter().enumerate() {
@@ -983,8 +1278,24 @@ mod tests {
         w[0] = 0.0;
         w[9] = 0.5;
         let seg: Vec<u32> = (0..n).map(|i| if i % t < 5 { 1 } else { 2 }).collect();
-        let pos: Vec<u32> = (0..n).map(|i| if i % t < 5 { (i % t) as u32 } else { (i % t - 5) as u32 }).collect();
-        Batch { b, t, ids, tgt, w, pos, seg }
+        let pos: Vec<u32> = (0..n)
+            .map(|i| {
+                if i % t < 5 {
+                    (i % t) as u32
+                } else {
+                    (i % t - 5) as u32
+                }
+            })
+            .collect();
+        Batch {
+            b,
+            t,
+            ids,
+            tgt,
+            w,
+            pos,
+            seg,
+        }
     }
 
     /// Central finite differences on a few entries of a few parameters, in f32 with a large step: coarse but catches a wrong formula.
@@ -1017,7 +1328,10 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked > 8, "too few gradient entries were checked ({checked})");
+        assert!(
+            checked > 8,
+            "too few gradient entries were checked ({checked})"
+        );
     }
 
     #[test]
@@ -1059,7 +1373,10 @@ mod tests {
         a.ids[1] = (a.ids[1] + 1) % model.cfg.vocab as u32;
         only_second.ids[1] = a.ids[1];
         let (after, _) = model.eval_nll(&only_second).unwrap();
-        assert!((before - after).abs() < 1e-5, "second document changed when only the first did: {before} vs {after}");
+        assert!(
+            (before - after).abs() < 1e-5,
+            "second document changed when only the first did: {before} vs {after}"
+        );
         let _ = nll_a;
     }
 

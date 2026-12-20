@@ -47,9 +47,26 @@ type Res = Result<(St, usize), Bad>;
 pub const MAX_NUMBER_CHARS: usize = 20;
 pub const MAX_EXP_DIGITS: usize = 2;
 const SUPPORTED: [&str; 16] = [
-    "type", "enum", "anyOf", "properties", "required", "items", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum", "description", "default", "title", "grounded",
+    "type",
+    "enum",
+    "anyOf",
+    "properties",
+    "required",
+    "items",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "minimum",
+    "maximum",
+    "description",
+    "default",
+    "title",
+    "grounded",
 ];
-const TYPES: [&str; 7] = ["string", "integer", "number", "boolean", "null", "object", "array"];
+const TYPES: [&str; 7] = [
+    "string", "integer", "number", "boolean", "null", "object", "array",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SchemaError(pub String);
@@ -70,15 +87,32 @@ pub struct Bound {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Schema {
-    Str { min_len: usize, max_len: Option<usize>, grounded: bool },
-    Int { min: Option<Bound>, max: Option<Bound> },
-    Num { min: Option<Bound>, max: Option<Bound> },
+    Str {
+        min_len: usize,
+        max_len: Option<usize>,
+        grounded: bool,
+    },
+    Int {
+        min: Option<Bound>,
+        max: Option<Bound>,
+    },
+    Num {
+        min: Option<Bound>,
+        max: Option<Bound>,
+    },
     Bool,
     Null,
     Enum(Vec<String>),
     Any(Vec<Schema>),
-    Obj { props: Vec<(String, Schema)>, required: Vec<String> },
-    Arr { items: Box<Schema>, min: usize, max: Option<usize> },
+    Obj {
+        props: Vec<(String, Schema)>,
+        required: Vec<String>,
+    },
+    Arr {
+        items: Box<Schema>,
+        min: usize,
+        max: Option<usize>,
+    },
 }
 
 fn err<T>(m: String) -> Result<T, SchemaError> {
@@ -86,16 +120,21 @@ fn err<T>(m: String) -> Result<T, SchemaError> {
 }
 
 fn as_count(v: &Value) -> Option<usize> {
-    v.as_u64().map(|x| x as usize).or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as usize))
+    v.as_u64()
+        .map(|x| x as usize)
+        .or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as usize))
 }
 
 fn bound(v: Option<&Value>) -> Option<Bound> {
     let v = v?;
     let f = v.as_f64()?;
-    Some(Bound { v: f, text: match v {
-        Value::Number(n) => n.to_string(),
-        _ => f.to_string(),
-    } })
+    Some(Bound {
+        v: f,
+        text: match v {
+            Value::Number(n) => n.to_string(),
+            _ => f.to_string(),
+        },
+    })
 }
 
 impl Schema {
@@ -109,12 +148,22 @@ impl Schema {
             Some(o) => o,
             None => return err(format!("{path}: a schema must be an object")),
         };
-        let mut extra: Vec<&str> = obj.keys().map(|k| k.as_str()).filter(|k| !SUPPORTED.contains(k)).collect();
+        let mut extra: Vec<&str> = obj
+            .keys()
+            .map(|k| k.as_str())
+            .filter(|k| !SUPPORTED.contains(k))
+            .collect();
         extra.sort_unstable();
         if !extra.is_empty() {
-            let mut ok: Vec<&str> = SUPPORTED.iter().copied().filter(|k| !matches!(*k, "description" | "default" | "title")).collect();
+            let mut ok: Vec<&str> = SUPPORTED
+                .iter()
+                .copied()
+                .filter(|k| !matches!(*k, "description" | "default" | "title"))
+                .collect();
             ok.sort_unstable();
-            return err(format!("{path}: unsupported keyword(s) {extra:?}; supported: {ok:?}"));
+            return err(format!(
+                "{path}: unsupported keyword(s) {extra:?}; supported: {ok:?}"
+            ));
         }
         if let Some(any) = obj.get("anyOf") {
             let alts = match any.as_array() {
@@ -141,32 +190,73 @@ impl Schema {
             }
             return Ok(Schema::Enum(out));
         }
-        let t = obj.get("type").and_then(|x| x.as_str()).filter(|t| TYPES.contains(t));
+        let t = obj
+            .get("type")
+            .and_then(|x| x.as_str())
+            .filter(|t| TYPES.contains(t));
         let Some(t) = t else {
-            return err(format!("{path}: 'type' must be one of {TYPES:?} (got {})", obj.get("type").map(|x| x.to_string()).unwrap_or_else(|| "nothing".into())));
+            return err(format!(
+                "{path}: 'type' must be one of {TYPES:?} (got {})",
+                obj.get("type")
+                    .map(|x| x.to_string())
+                    .unwrap_or_else(|| "nothing".into())
+            ));
         };
         let min_len = obj.get("minLength").and_then(as_count).unwrap_or(0);
-        if obj.get("grounded").and_then(|g| g.as_bool()).unwrap_or(false) && (t != "string" || min_len > 1) {
+        if obj
+            .get("grounded")
+            .and_then(|g| g.as_bool())
+            .unwrap_or(false)
+            && (t != "string" || min_len > 1)
+        {
             return err(format!("{path}: 'grounded' applies to strings with minLength <= 1 (a longer minimum can leave nothing to copy)"));
         }
         if t == "integer" {
-            let lo = obj.get("minimum").and_then(|x| x.as_f64()).unwrap_or(-1e15).ceil();
-            let hi = obj.get("maximum").and_then(|x| x.as_f64()).unwrap_or(1e15).floor();
+            let lo = obj
+                .get("minimum")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(-1e15)
+                .ceil();
+            let hi = obj
+                .get("maximum")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(1e15)
+                .floor();
             if lo > hi {
-                return err(format!("{path}: minimum is greater than maximum: no integer can satisfy it"));
+                return err(format!(
+                    "{path}: minimum is greater than maximum: no integer can satisfy it"
+                ));
             }
         }
         for (lo, hi) in [("minLength", "maxLength"), ("minItems", "maxItems")] {
             let a = obj.get(lo).and_then(|x| x.as_f64()).unwrap_or(0.0);
-            let b = obj.get(hi).and_then(|x| x.as_f64()).unwrap_or(f64::INFINITY);
+            let b = obj
+                .get(hi)
+                .and_then(|x| x.as_f64())
+                .unwrap_or(f64::INFINITY);
             if a > b {
-                return err(format!("{path}: {lo} is greater than {hi}: no value can satisfy it"));
+                return err(format!(
+                    "{path}: {lo} is greater than {hi}: no value can satisfy it"
+                ));
             }
         }
         Ok(match t {
-            "string" => Schema::Str { min_len, max_len: obj.get("maxLength").and_then(as_count), grounded: obj.get("grounded").and_then(|g| g.as_bool()).unwrap_or(false) },
-            "integer" => Schema::Int { min: bound(obj.get("minimum")), max: bound(obj.get("maximum")) },
-            "number" => Schema::Num { min: bound(obj.get("minimum")), max: bound(obj.get("maximum")) },
+            "string" => Schema::Str {
+                min_len,
+                max_len: obj.get("maxLength").and_then(as_count),
+                grounded: obj
+                    .get("grounded")
+                    .and_then(|g| g.as_bool())
+                    .unwrap_or(false),
+            },
+            "integer" => Schema::Int {
+                min: bound(obj.get("minimum")),
+                max: bound(obj.get("maximum")),
+            },
+            "number" => Schema::Num {
+                min: bound(obj.get("minimum")),
+                max: bound(obj.get("maximum")),
+            },
             "boolean" => Schema::Bool,
             "null" => Schema::Null,
             "object" => {
@@ -174,25 +264,49 @@ impl Schema {
                 match obj.get("properties") {
                     None => {}
                     Some(p) => {
-                        let Some(pm) = p.as_object() else { return err(format!("{path}.properties: must be an object")) };
+                        let Some(pm) = p.as_object() else {
+                            return err(format!("{path}.properties: must be an object"));
+                        };
                         for (k, sv) in pm {
-                            props.push((k.clone(), Schema::compile_at(sv, &format!("{path}.{k}"))?));
+                            props
+                                .push((k.clone(), Schema::compile_at(sv, &format!("{path}.{k}"))?));
                         }
                     }
                 }
-                let required: Vec<String> = obj.get("required").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-                let unknown: Vec<&String> = required.iter().filter(|r| !props.iter().any(|(k, _)| k == *r)).collect();
+                let required: Vec<String> = obj
+                    .get("required")
+                    .and_then(|r| r.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let unknown: Vec<&String> = required
+                    .iter()
+                    .filter(|r| !props.iter().any(|(k, _)| k == *r))
+                    .collect();
                 if !unknown.is_empty() {
-                    return err(format!("{path}.required names unknown properties {unknown:?}"));
+                    return err(format!(
+                        "{path}.required names unknown properties {unknown:?}"
+                    ));
                 }
                 Schema::Obj { props, required }
             }
             _ => {
                 let items = match obj.get("items") {
                     Some(i) => Schema::compile_at(i, &format!("{path}[]"))?,
-                    None => Schema::Str { min_len: 0, max_len: None, grounded: false },
+                    None => Schema::Str {
+                        min_len: 0,
+                        max_len: None,
+                        grounded: false,
+                    },
                 };
-                Schema::Arr { items: Box::new(items), min: obj.get("minItems").and_then(as_count).unwrap_or(0), max: obj.get("maxItems").and_then(as_count) }
+                Schema::Arr {
+                    items: Box::new(items),
+                    min: obj.get("minItems").and_then(as_count).unwrap_or(0),
+                    max: obj.get("maxItems").and_then(as_count),
+                }
             }
         })
     }
@@ -218,11 +332,21 @@ impl Ground {
             starts.insert(i);
             let c = raw[i];
             if c == 0x5C {
-                i += if i + 1 < raw.len() && raw[i + 1] == 0x75 { 6 } else { 2 };
+                i += if i + 1 < raw.len() && raw[i + 1] == 0x75 {
+                    6
+                } else {
+                    2
+                };
             } else if c < 0x80 {
                 i += 1;
             } else {
-                i += if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 };
+                i += if c < 0xE0 {
+                    2
+                } else if c < 0xF0 {
+                    3
+                } else {
+                    4
+                };
             }
         }
         let mut ends = starts.clone();
@@ -232,7 +356,11 @@ impl Ground {
 
     pub fn from_text(text: &str) -> Ground {
         let quoted = serde_json::to_string(text).unwrap_or_default();
-        let inner = if quoted.len() >= 2 { &quoted[1..quoted.len() - 1] } else { "" };
+        let inner = if quoted.len() >= 2 {
+            &quoted[1..quoted.len() - 1]
+        } else {
+            ""
+        };
         Ground::from_escaped(inner.as_bytes().to_vec())
     }
 
@@ -249,7 +377,10 @@ impl Ground {
             return false;
         }
         for pos in 0..=self.raw.len() - body.len() {
-            if &self.raw[pos..pos + body.len()] == body && self.starts.contains(&pos) && (!closed || self.ends.contains(&(pos + body.len()))) {
+            if &self.raw[pos..pos + body.len()] == body
+                && self.starts.contains(&pos)
+                && (!closed || self.ends.contains(&(pos + body.len())))
+            {
                 return true;
             }
         }
@@ -296,7 +427,14 @@ fn lit(cands: &[Vec<u8>], b: &[u8], i: usize) -> Res {
     Err(Bad)
 }
 
-fn string(min_len: usize, max_len: Option<usize>, grounded: bool, b: &[u8], i0: usize, ground: Option<&Ground>) -> Res {
+fn string(
+    min_len: usize,
+    max_len: Option<usize>,
+    grounded: bool,
+    b: &[u8],
+    i0: usize,
+    ground: Option<&Ground>,
+) -> Res {
     let n = b.len();
     let mut i = i0;
     if i >= n {
@@ -552,7 +690,13 @@ fn number0(b: &[u8], i: usize, integer: bool) -> Res {
     Ok((St::D, j))
 }
 
-fn object(props: &[(String, Schema)], required: &[String], b: &[u8], i0: usize, g: Option<&Ground>) -> Res {
+fn object(
+    props: &[(String, Schema)],
+    required: &[String],
+    b: &[u8],
+    i0: usize,
+    g: Option<&Ground>,
+) -> Res {
     let n = b.len();
     let mut i = i0;
     if i >= n {
@@ -598,8 +742,13 @@ fn object(props: &[(String, Schema)], required: &[String], b: &[u8], i0: usize, 
         let rem = &b[i..];
         let mut hit: Option<(usize, usize)> = None;
         let mut partial = false;
-        for k in (idx + 1) as usize..=(last as usize) {
-            let mut l = enc(&props[k].0);
+        for (k, prop) in props
+            .iter()
+            .enumerate()
+            .take(last as usize + 1)
+            .skip((idx + 1) as usize)
+        {
+            let mut l = enc(&prop.0);
             l.push(b':');
             if rem.starts_with(&l) {
                 hit = Some((k, l.len()));
@@ -623,7 +772,14 @@ fn object(props: &[(String, Schema)], required: &[String], b: &[u8], i0: usize, 
     }
 }
 
-fn array(items: &Schema, min: usize, max: Option<usize>, b: &[u8], i0: usize, g: Option<&Ground>) -> Res {
+fn array(
+    items: &Schema,
+    min: usize,
+    max: Option<usize>,
+    b: &[u8],
+    i0: usize,
+    g: Option<&Ground>,
+) -> Res {
     let n = b.len();
     let mut i = i0;
     if i >= n {
@@ -669,7 +825,8 @@ fn array(items: &Schema, min: usize, max: Option<usize>, b: &[u8], i0: usize, g:
 fn val(s: &Schema, b: &[u8], i: usize, g: Option<&Ground>) -> Res {
     match s {
         Schema::Any(alts) => {
-            let results: Vec<(St, usize)> = alts.iter().filter_map(|a| val(a, b, i, g).ok()).collect();
+            let results: Vec<(St, usize)> =
+                alts.iter().filter_map(|a| val(a, b, i, g).ok()).collect();
             if results.is_empty() {
                 return Err(Bad);
             }
@@ -684,8 +841,18 @@ fn val(s: &Schema, b: &[u8], i: usize, g: Option<&Ground>) -> Res {
             Ok((St::P, b.len()))
         }
         Schema::Enum(vals) => lit(&vals.iter().map(|v| enc(v)).collect::<Vec<_>>(), b, i),
-        Schema::Str { min_len, max_len, grounded } => string(*min_len, *max_len, *grounded, b, i, g),
-        Schema::Int { min, max } => number(b, i, true, min.as_ref().map(|x| x.v.ceil() as i128), max.as_ref().map(|x| x.v.floor() as i128)),
+        Schema::Str {
+            min_len,
+            max_len,
+            grounded,
+        } => string(*min_len, *max_len, *grounded, b, i, g),
+        Schema::Int { min, max } => number(
+            b,
+            i,
+            true,
+            min.as_ref().map(|x| x.v.ceil() as i128),
+            max.as_ref().map(|x| x.v.floor() as i128),
+        ),
         Schema::Num { .. } => number(b, i, false, None, None),
         Schema::Bool => lit(&[b"true".to_vec(), b"false".to_vec()], b, i),
         Schema::Null => lit(&[b"null".to_vec()], b, i),
@@ -697,7 +864,10 @@ fn val(s: &Schema, b: &[u8], i: usize, g: Option<&Ground>) -> Res {
 // ------------------------------------------------------------------------------------------------------------ whole-value validation
 
 fn py_str_list(items: &[String]) -> String {
-    let parts: Vec<String> = items.iter().map(|s| format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))).collect();
+    let parts: Vec<String> = items
+        .iter()
+        .map(|s| format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")))
+        .collect();
     format!("[{}]", parts.join(", "))
 }
 
@@ -715,16 +885,26 @@ pub fn validate(schema: &Schema, value: &Value, path: &str) -> Vec<String> {
             if trials.iter().any(|t| t.is_empty()) {
                 return Vec::new();
             }
-            let joined: String = trials.iter().filter_map(|t| t.first().cloned()).collect::<Vec<_>>().join("; ");
+            let joined: String = trials
+                .iter()
+                .filter_map(|t| t.first().cloned())
+                .collect::<Vec<_>>()
+                .join("; ");
             let cut: String = joined.chars().take(200).collect();
-            vec![format!("{path}: matches none of the allowed shapes ({cut})")]
+            vec![format!(
+                "{path}: matches none of the allowed shapes ({cut})"
+            )]
         }
         Schema::Enum(vals) => match value.as_str() {
             Some(s) if vals.iter().any(|v| v == s) => Vec::new(),
             _ => vec![format!("{path}: must be one of {}", py_str_list(vals))],
         },
-        Schema::Str { min_len, max_len, .. } => {
-            let Some(s) = value.as_str() else { return vec![format!("{path}: expected a string")] };
+        Schema::Str {
+            min_len, max_len, ..
+        } => {
+            let Some(s) = value.as_str() else {
+                return vec![format!("{path}: expected a string")];
+            };
             let mut out = Vec::new();
             let n = s.chars().count();
             if *min_len > 0 && n < *min_len {
@@ -739,9 +919,16 @@ pub fn validate(schema: &Schema, value: &Value, path: &str) -> Vec<String> {
         }
         Schema::Int { min, max } | Schema::Num { min, max } => {
             let integer = matches!(schema, Schema::Int { .. });
-            let ok = if integer { is_int(value) } else { matches!(value, Value::Number(n) if n.as_f64().is_some_and(|f| f.is_finite())) };
+            let ok = if integer {
+                is_int(value)
+            } else {
+                matches!(value, Value::Number(n) if n.as_f64().is_some_and(|f| f.is_finite()))
+            };
             if !ok {
-                return vec![format!("{path}: expected {}", if integer { "an integer" } else { "a number" })];
+                return vec![format!(
+                    "{path}: expected {}",
+                    if integer { "an integer" } else { "a number" }
+                )];
             }
             let x = value.as_f64().unwrap_or(0.0);
             let mut out = Vec::new();
@@ -772,7 +959,9 @@ pub fn validate(schema: &Schema, value: &Value, path: &str) -> Vec<String> {
             }
         }
         Schema::Obj { props, required } => {
-            let Some(o) = value.as_object() else { return vec![format!("{path}: expected an object")] };
+            let Some(o) = value.as_object() else {
+                return vec![format!("{path}: expected an object")];
+            };
             let mut out = Vec::new();
             for k in required {
                 if !o.contains_key(k) {
@@ -783,7 +972,14 @@ pub fn validate(schema: &Schema, value: &Value, path: &str) -> Vec<String> {
                 match props.iter().find(|(name, _)| name == k) {
                     None => {
                         let allowed: Vec<&str> = props.iter().map(|(n, _)| n.as_str()).collect();
-                        out.push(format!("{path}: unknown key '{k}' (allowed: {})", if allowed.is_empty() { "none".to_string() } else { allowed.join(", ") }));
+                        out.push(format!(
+                            "{path}: unknown key '{k}' (allowed: {})",
+                            if allowed.is_empty() {
+                                "none".to_string()
+                            } else {
+                                allowed.join(", ")
+                            }
+                        ));
                     }
                     Some((_, s)) => out.extend(validate(s, v, &format!("{path}.{k}"))),
                 }
@@ -791,7 +987,9 @@ pub fn validate(schema: &Schema, value: &Value, path: &str) -> Vec<String> {
             out
         }
         Schema::Arr { items, min, max } => {
-            let Some(a) = value.as_array() else { return vec![format!("{path}: expected a list")] };
+            let Some(a) = value.as_array() else {
+                return vec![format!("{path}: expected a list")];
+            };
             let mut out = Vec::new();
             if *min > 0 && a.len() < *min {
                 out.push(format!("{path}: fewer than {min} items"));
@@ -831,13 +1029,34 @@ fn dump(schema: &Schema, value: &Value) -> String {
             serde_json::to_string(value).unwrap_or_default()
         }
         Schema::Obj { props, .. } => {
-            let Some(o) = value.as_object() else { return serde_json::to_string(value).unwrap_or_default() };
-            let parts: Vec<String> = props.iter().filter_map(|(k, s)| o.get(k).map(|v| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), dump(s, v)))).collect();
+            let Some(o) = value.as_object() else {
+                return serde_json::to_string(value).unwrap_or_default();
+            };
+            let parts: Vec<String> = props
+                .iter()
+                .filter_map(|(k, s)| {
+                    o.get(k).map(|v| {
+                        format!(
+                            "{}:{}",
+                            serde_json::to_string(k).unwrap_or_default(),
+                            dump(s, v)
+                        )
+                    })
+                })
+                .collect();
             format!("{{{}}}", parts.join(","))
         }
         Schema::Arr { items, .. } => {
-            let Some(a) = value.as_array() else { return serde_json::to_string(value).unwrap_or_default() };
-            format!("[{}]", a.iter().map(|v| dump(items, v)).collect::<Vec<_>>().join(","))
+            let Some(a) = value.as_array() else {
+                return serde_json::to_string(value).unwrap_or_default();
+            };
+            format!(
+                "[{}]",
+                a.iter()
+                    .map(|v| dump(items, v))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
         }
         _ => serde_json::to_string(value).unwrap_or_default(),
     }
@@ -848,7 +1067,9 @@ pub fn example(schema: &Schema, rng: &mut dreams_core::rng::Rng, depth: usize) -
     match schema {
         Schema::Any(alts) => example(&alts[rng.below(alts.len())], rng, depth + 1),
         Schema::Enum(vals) => Value::String(vals[rng.below(vals.len())].clone()),
-        Schema::Str { min_len, max_len, .. } => {
+        Schema::Str {
+            min_len, max_len, ..
+        } => {
             let lo = *min_len;
             let hi = max_len.unwrap_or(12).min(12).max(lo);
             let pool: Vec<char> = "abcdefghij klmnop 0123 \"\\é/\n".chars().collect();
@@ -864,7 +1085,9 @@ pub fn example(schema: &Schema, rng: &mut dreams_core::rng::Rng, depth: usize) -
             let lo = min.as_ref().map(|b| b.v).unwrap_or(-50.0);
             let hi = max.as_ref().map(|b| b.v).unwrap_or(50.0);
             let x = ((lo + rng.f64() * (hi - lo)) * 1000.0).round() / 1000.0;
-            serde_json::Number::from_f64(x).map(Value::Number).unwrap_or(Value::from(0))
+            serde_json::Number::from_f64(x)
+                .map(Value::Number)
+                .unwrap_or(Value::from(0))
         }
         Schema::Bool => Value::Bool(rng.f64() < 0.5),
         Schema::Null => Value::Null,
@@ -880,7 +1103,11 @@ pub fn example(schema: &Schema, rng: &mut dreams_core::rng::Rng, depth: usize) -
         Schema::Arr { items, min, max } => {
             let lo = *min;
             let hi = max.unwrap_or(3).min(3).max(lo);
-            Value::Array((0..lo + rng.below(hi - lo + 1)).map(|_| example(items, rng, depth + 1)).collect())
+            Value::Array(
+                (0..lo + rng.below(hi - lo + 1))
+                    .map(|_| example(items, rng, depth + 1))
+                    .collect(),
+            )
         }
     }
 }
@@ -900,8 +1127,13 @@ mod tests {
         assert!(Schema::compile(&json!({"type": "string", "pattern": "x"})).is_err());
         assert!(Schema::compile(&json!({"type": "integer", "minimum": 5, "maximum": 2})).is_err());
         assert!(Schema::compile(&json!({"enum": [1, 2]})).is_err());
-        assert!(Schema::compile(&json!({"type": "object", "properties": {}, "required": ["x"]})).is_err());
-        assert!(Schema::compile(&json!({"type": "string", "grounded": true, "minLength": 3})).is_err());
+        assert!(
+            Schema::compile(&json!({"type": "object", "properties": {}, "required": ["x"]}))
+                .is_err()
+        );
+        assert!(
+            Schema::compile(&json!({"type": "string", "grounded": true, "minLength": 3})).is_err()
+        );
         assert!(Schema::compile(&json!({"type": "wat"})).is_err());
     }
 
@@ -914,7 +1146,9 @@ mod tests {
         assert_eq!(check(&s, b"251", None), Status::Invalid);
         assert_eq!(check(&s, b"2", None), Status::Partial);
         assert_eq!(check(&s, b"1.5", None), Status::Invalid);
-        let o = compile(json!({"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "string"}}, "required": ["a"]}));
+        let o = compile(
+            json!({"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "string"}}, "required": ["a"]}),
+        );
         assert_eq!(check(&o, br#"{"a":1}"#, None), Status::Complete);
         assert_eq!(check(&o, br#"{"a":1,"b":"x"}"#, None), Status::Complete);
         assert_eq!(check(&o, br#"{"b":"x"}"#, None), Status::Invalid);
@@ -927,7 +1161,10 @@ mod tests {
     fn grounded_strings_must_be_copied_from_the_request() {
         let s = compile(json!({"type": "string", "grounded": true}));
         let g = Ground::from_text("read notes/todo.txt please");
-        assert_eq!(check(&s, br#""notes/todo.txt""#, Some(&g)), Status::Complete);
+        assert_eq!(
+            check(&s, br#""notes/todo.txt""#, Some(&g)),
+            Status::Complete
+        );
         assert_eq!(check(&s, br#""notes/to"#, Some(&g)), Status::Partial);
         assert_eq!(check(&s, br#""notes/xx"#, Some(&g)), Status::Invalid);
         assert_eq!(check(&s, br#""anything""#, None), Status::Complete);
@@ -958,11 +1195,16 @@ mod tests {
             let s = compile(sj.clone());
             for _ in 0..60 {
                 let v = example(&s, &mut rng, 0);
-                let text = dumps(&s, &v).unwrap_or_else(|e| panic!("example rejected by its own schema: {e} ({v})"));
+                let text = dumps(&s, &v)
+                    .unwrap_or_else(|e| panic!("example rejected by its own schema: {e} ({v})"));
                 let bytes = text.as_bytes();
                 assert_eq!(check(&s, bytes, None), Status::Complete, "{text}");
                 for k in 0..bytes.len() {
-                    assert_ne!(check(&s, &bytes[..k], None), Status::Invalid, "prefix {k} of {text}");
+                    assert_ne!(
+                        check(&s, &bytes[..k], None),
+                        Status::Invalid,
+                        "prefix {k} of {text}"
+                    );
                 }
             }
         }
@@ -970,11 +1212,22 @@ mod tests {
 
     #[test]
     fn validate_reports_problems() {
-        let s = compile(json!({"type": "object", "properties": {"path": {"type": "string"}, "lines": {"type": "integer", "minimum": 1, "maximum": 400}}, "required": ["path"]}));
+        let s = compile(
+            json!({"type": "object", "properties": {"path": {"type": "string"}, "lines": {"type": "integer", "minimum": 1, "maximum": 400}}, "required": ["path"]}),
+        );
         assert!(validate(&s, &json!({"path": "a", "lines": 5}), "$").is_empty());
-        assert_eq!(validate(&s, &json!({}), "$"), vec!["$: missing required 'path'".to_string()]);
-        assert_eq!(validate(&s, &json!({"path": "a", "lines": 5000}), "$"), vec!["$.lines: above 400".to_string()]);
-        assert_eq!(validate(&s, &json!({"path": "a", "x": 1}), "$"), vec!["$: unknown key 'x' (allowed: path, lines)".to_string()]);
+        assert_eq!(
+            validate(&s, &json!({}), "$"),
+            vec!["$: missing required 'path'".to_string()]
+        );
+        assert_eq!(
+            validate(&s, &json!({"path": "a", "lines": 5000}), "$"),
+            vec!["$.lines: above 400".to_string()]
+        );
+        assert_eq!(
+            validate(&s, &json!({"path": "a", "x": 1}), "$"),
+            vec!["$: unknown key 'x' (allowed: path, lines)".to_string()]
+        );
     }
 
     #[test]
@@ -985,7 +1238,13 @@ mod tests {
             let v: Value = serde_json::from_str(text).unwrap();
             assert!(validate(&s, &v, "$").is_empty(), "{text}");
         }
-        assert_eq!(validate(&s, &json!(1.5), "$"), vec!["$: expected an integer".to_string()]);
-        assert_eq!(validate(&s, &json!("3"), "$"), vec!["$: expected an integer".to_string()]);
+        assert_eq!(
+            validate(&s, &json!(1.5), "$"),
+            vec!["$: expected an integer".to_string()]
+        );
+        assert_eq!(
+            validate(&s, &json!("3"), "$"),
+            vec!["$: expected an integer".to_string()]
+        );
     }
 }

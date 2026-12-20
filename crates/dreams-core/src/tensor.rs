@@ -35,8 +35,19 @@ fn row_axpy(arow: &[f32], b: &[f32], crow: &mut [f32], n: usize) {
 
 /// Cache-tiled kernel: C_sub(m_len, n_len) += A(m_len, k_len) * B(k_len, n_len)
 /// using MR=4, KC=64, NC=128 blocking for L1/L2 cache locality.
+#[allow(clippy::too_many_arguments)]
 #[inline]
-fn matmul_tile(a: &[f32], lda: usize, b: &[f32], ldb: usize, c: &mut [f32], ldc: usize, m_len: usize, k_len: usize, n_len: usize) {
+fn matmul_tile(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    ldb: usize,
+    c: &mut [f32],
+    ldc: usize,
+    m_len: usize,
+    k_len: usize,
+    n_len: usize,
+) {
     const MR: usize = 4;
     const KC: usize = 64;
     const NC: usize = 128;
@@ -90,7 +101,10 @@ fn matmul_tile(a: &[f32], lda: usize, b: &[f32], ldb: usize, c: &mut [f32], ldc:
 
 /// C(m,n) (+)= A(m,k) · B(k,n)
 pub fn matmul(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize, acc: bool) {
-    assert!(a.len() >= m * k && b.len() >= k * n && c.len() >= m * n, "matmul: bad sizes");
+    assert!(
+        a.len() >= m * k && b.len() >= k * n && c.len() >= m * n,
+        "matmul: bad sizes"
+    );
     if m == 0 || n == 0 {
         return;
     }
@@ -129,7 +143,10 @@ pub fn matmul(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize,
 
 /// C(m,n) (+)= A(m,k) · B(n,k)ᵀ
 pub fn matmul_nt(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize, acc: bool) {
-    assert!(a.len() >= m * k && b.len() >= n * k && c.len() >= m * n, "matmul_nt: bad sizes");
+    assert!(
+        a.len() >= m * k && b.len() >= n * k && c.len() >= m * n,
+        "matmul_nt: bad sizes"
+    );
     if m == 0 || n == 0 {
         return;
     }
@@ -172,7 +189,9 @@ pub fn matmul_nt(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usi
             }
         };
         if work >= PAR_MIN_WORK {
-            c.par_chunks_mut(n).enumerate().for_each(|(i, row)| body(i, row));
+            c.par_chunks_mut(n)
+                .enumerate()
+                .for_each(|(i, row)| body(i, row));
         } else {
             for (i, row) in c.chunks_mut(n).enumerate() {
                 body(i, row);
@@ -183,7 +202,10 @@ pub fn matmul_nt(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usi
 
 /// C(m,n) (+)= A(k,m)ᵀ · B(k,n)
 pub fn matmul_tn(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usize, acc: bool) {
-    assert!(a.len() >= k * m && b.len() >= k * n && c.len() >= m * n, "matmul_tn: bad sizes");
+    assert!(
+        a.len() >= k * m && b.len() >= k * n && c.len() >= m * n,
+        "matmul_tn: bad sizes"
+    );
     if m == 0 || n == 0 {
         return;
     }
@@ -211,7 +233,9 @@ pub fn matmul_tn(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usi
         }
     };
     if m * k * n >= PAR_MIN_WORK {
-        c.par_chunks_mut(n).enumerate().for_each(|(i, row)| body(i, row));
+        c.par_chunks_mut(n)
+            .enumerate()
+            .for_each(|(i, row)| body(i, row));
     } else {
         for (i, row) in c.chunks_mut(n).enumerate() {
             body(i, row);
@@ -222,26 +246,43 @@ pub fn matmul_tn(a: &[f32], b: &[f32], c: &mut [f32], m: usize, k: usize, n: usi
 // ------------------------------------------------------------------------------------------------ RMSNorm
 
 /// y = x * inv * g with inv = 1/sqrt(mean(x²)+eps) per row. Returns (y, xh = x*inv, inv per row).
-pub fn rms_forward(x: &[f32], g: &[f32], rows: usize, d: usize, eps: f32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+pub fn rms_forward(
+    x: &[f32],
+    g: &[f32],
+    rows: usize,
+    d: usize,
+    eps: f32,
+) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let mut y = vec![0f32; rows * d];
     let mut xh = vec![0f32; rows * d];
     let mut inv = vec![0f32; rows];
-    y.par_chunks_mut(d).zip(xh.par_chunks_mut(d)).zip(inv.par_iter_mut()).enumerate().for_each(|(r, ((yr, xr), iv))| {
-        let row = &x[r * d..(r + 1) * d];
-        let ms = row.iter().map(|v| v * v).sum::<f32>() / d as f32;
-        let i = 1.0 / (ms + eps).sqrt();
-        *iv = i;
-        for j in 0..d {
-            let h = row[j] * i;
-            xr[j] = h;
-            yr[j] = h * g[j];
-        }
-    });
+    y.par_chunks_mut(d)
+        .zip(xh.par_chunks_mut(d))
+        .zip(inv.par_iter_mut())
+        .enumerate()
+        .for_each(|(r, ((yr, xr), iv))| {
+            let row = &x[r * d..(r + 1) * d];
+            let ms = row.iter().map(|v| v * v).sum::<f32>() / d as f32;
+            let i = 1.0 / (ms + eps).sqrt();
+            *iv = i;
+            for j in 0..d {
+                let h = row[j] * i;
+                xr[j] = h;
+                yr[j] = h * g[j];
+            }
+        });
     (y, xh, inv)
 }
 
 /// Backward of [`rms_forward`]: returns (dx, dg).
-pub fn rms_backward(dy: &[f32], g: &[f32], xh: &[f32], inv: &[f32], rows: usize, d: usize) -> (Vec<f32>, Vec<f32>) {
+pub fn rms_backward(
+    dy: &[f32],
+    g: &[f32],
+    xh: &[f32],
+    inv: &[f32],
+    rows: usize,
+    d: usize,
+) -> (Vec<f32>, Vec<f32>) {
     let mut dx = vec![0f32; rows * d];
     dx.par_chunks_mut(d).enumerate().for_each(|(r, dxr)| {
         let dyr = &dy[r * d..(r + 1) * d];
@@ -316,7 +357,11 @@ impl Rope {
             RopeScale::None => (theta, 1.0),
             RopeScale::Linear(f) => (theta, f.max(1.0)),
             RopeScale::Ntk(f) => {
-                let exp = if hd > 2 { hd as f64 / (hd as f64 - 2.0) } else { 1.0 };
+                let exp = if hd > 2 {
+                    hd as f64 / (hd as f64 - 2.0)
+                } else {
+                    1.0
+                };
                 (theta * f.max(1.0).powf(exp), 1.0)
             }
         };
@@ -329,7 +374,12 @@ impl Rope {
                 sin[p * half + i] = ang.sin() as f32;
             }
         }
-        Rope { half, len, cos, sin }
+        Rope {
+            half,
+            len,
+            cos,
+            sin,
+        }
     }
 
     /// Rotate `rows` vectors of width 2*half in place; row r uses position `pos[r]`. `back` applies the transpose (for gradients).
@@ -359,13 +409,15 @@ impl Rope {
 pub fn to_heads(x: &[f32], b: usize, t: usize, h: usize, hd: usize) -> Vec<f32> {
     let d = h * hd;
     let mut out = vec![0f32; b * h * t * hd];
-    out.par_chunks_mut(t * hd).enumerate().for_each(|(bh, blk)| {
-        let (bi, hi) = (bh / h, bh % h);
-        for tt in 0..t {
-            let src = &x[(bi * t + tt) * d + hi * hd..(bi * t + tt) * d + (hi + 1) * hd];
-            blk[tt * hd..(tt + 1) * hd].copy_from_slice(src);
-        }
-    });
+    out.par_chunks_mut(t * hd)
+        .enumerate()
+        .for_each(|(bh, blk)| {
+            let (bi, hi) = (bh / h, bh % h);
+            for tt in 0..t {
+                let src = &x[(bi * t + tt) * d + hi * hd..(bi * t + tt) * d + (hi + 1) * hd];
+                blk[tt * hd..(tt + 1) * hd].copy_from_slice(src);
+            }
+        });
     out
 }
 
@@ -401,7 +453,9 @@ mod tests {
     }
 
     fn seq(n: usize, s: f32) -> Vec<f32> {
-        (0..n).map(|i| ((i as f32 * 0.37 + s).sin()) * 0.5).collect()
+        (0..n)
+            .map(|i| ((i as f32 * 0.37 + s).sin()) * 0.5)
+            .collect()
     }
 
     fn close(a: &[f32], b: &[f32]) {
@@ -413,7 +467,12 @@ mod tests {
 
     #[test]
     fn three_matmuls_agree_with_the_naive_one() {
-        for &(m, k, n) in &[(1usize, 5usize, 7usize), (3, 4, 5), (40, 33, 70), (1, 300, 900)] {
+        for &(m, k, n) in &[
+            (1usize, 5usize, 7usize),
+            (3, 4, 5),
+            (40, 33, 70),
+            (1, 300, 900),
+        ] {
             let a = seq(m * k, 0.1);
             let b = seq(k * n, 0.7);
             let want = naive(&a, &b, m, k, n);

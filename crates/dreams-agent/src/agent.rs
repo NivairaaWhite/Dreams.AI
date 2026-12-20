@@ -106,7 +106,16 @@ pub struct AgentConfig {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { max_steps: 32, max_seconds: 300.0, obs_chars: 4096, max_errors: 5, max_repeats: 4, system_extra: String::new(), verbose_prompt: false, max_depth: 2 }
+        AgentConfig {
+            max_steps: 32,
+            max_seconds: 300.0,
+            obs_chars: 4096,
+            max_errors: 5,
+            max_repeats: 4,
+            system_extra: String::new(),
+            verbose_prompt: false,
+            max_depth: 2,
+        }
     }
 }
 
@@ -146,9 +155,27 @@ fn sort_value(v: &Value) -> Value {
 }
 
 impl Agent {
-    pub fn new(brain: Box<dyn Brain>, tools: ToolRegistry, policy: Policy, ctx: Option<Arc<ToolContext>>, cfg: AgentConfig, on_event: Option<EventFn>, run_dir: Option<PathBuf>) -> Agent {
+    pub fn new(
+        brain: Box<dyn Brain>,
+        tools: ToolRegistry,
+        policy: Policy,
+        ctx: Option<Arc<ToolContext>>,
+        cfg: AgentConfig,
+        on_event: Option<EventFn>,
+        run_dir: Option<PathBuf>,
+    ) -> Agent {
         let visible = visible_tools(&tools, &policy);
-        let inner = Arc::new(Inner { brain: Arc::new(Mutex::new(brain)), policy, all_tools: tools, tools: visible, ctx, cfg, on_event, run_dir, depth: 0 });
+        let inner = Arc::new(Inner {
+            brain: Arc::new(Mutex::new(brain)),
+            policy,
+            all_tools: tools,
+            tools: visible,
+            ctx,
+            cfg,
+            on_event,
+            run_dir,
+            depth: 0,
+        });
         if let Some(c) = &inner.ctx {
             // the `delegate` tool calls back into a child of THIS agent (weak: no reference cycle through the context)
             let weak = Arc::downgrade(&inner);
@@ -181,28 +208,40 @@ impl Inner {
             tools: visible_tools(&tools, &self.policy),
             all_tools: tools,
             ctx: self.ctx.clone(),
-            cfg: AgentConfig { max_steps: 2usize.max(self.cfg.max_steps / 2), max_seconds: 5f64.max(self.cfg.max_seconds / 2.0), ..self.cfg.clone() },
+            cfg: AgentConfig {
+                max_steps: 2usize.max(self.cfg.max_steps / 2),
+                max_seconds: 5f64.max(self.cfg.max_seconds / 2.0),
+                ..self.cfg.clone()
+            },
             on_event: self.on_event.clone(),
             run_dir: None,
             depth: self.depth + 1,
         };
         let r = child.run(task, &[]);
         if !r.ok() {
-            return Err(ToolError::new(format!("the helper could not finish ({})", r.status)));
+            return Err(ToolError::new(format!(
+                "the helper could not finish ({})",
+                r.status
+            )));
         }
         Ok(r.final_text.unwrap_or_default())
     }
 
     fn emit(&self, ev: Value) {
         if let Some(f) = &self.on_event {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&ev))); // a broken listener must not break the run
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&ev)));
+            // a broken listener must not break the run
         }
     }
 
     fn run(&self, task: &str, history: &[Msg]) -> RunResult {
         let task = crate::util::py_strip(task).to_string();
         let system = system_prompt(&self.tools, &self.cfg.system_extra, self.cfg.verbose_prompt);
-        let hist: Vec<Msg> = history.iter().filter(|m| (m.role == "user" || m.role == "assistant") && !m.content.is_empty()).cloned().collect();
+        let hist: Vec<Msg> = history
+            .iter()
+            .filter(|m| (m.role == "user" || m.role == "assistant") && !m.content.is_empty())
+            .cloned()
+            .collect();
         let mut turns: Vec<Msg> = hist.clone();
         turns.push(Msg::new("user", &task));
         let pinned = turns.len(); // the task (and any earlier conversation) must never be trimmed away
@@ -226,13 +265,38 @@ impl Inner {
             let mut raw = match raw {
                 Ok(r) => r,
                 Err(e) => {
-                    steps.push(Step { i, raw: String::new(), kind: "invalid".into(), name: String::new(), args: json!({}), observation: format!("the brain failed: {e}"), ok: false, seconds: ts.elapsed().as_secs_f64(), original: String::new() });
+                    steps.push(Step {
+                        i,
+                        raw: String::new(),
+                        kind: "invalid".into(),
+                        name: String::new(),
+                        args: json!({}),
+                        observation: format!("the brain failed: {e}"),
+                        ok: false,
+                        seconds: ts.elapsed().as_secs_f64(),
+                        original: String::new(),
+                    });
                     status = "error".into();
                     break;
                 }
             };
             let turn = parse_turn(&raw, &self.tools);
-            let mut step = Step { i, raw: raw.clone(), kind: match turn.kind { TurnKind::Call => "call", TurnKind::Final => "final", TurnKind::Invalid => "invalid" }.into(), name: turn.name.clone(), args: turn.args.clone(), observation: String::new(), ok: true, seconds: 0.0, original: String::new() };
+            let mut step = Step {
+                i,
+                raw: raw.clone(),
+                kind: match turn.kind {
+                    TurnKind::Call => "call",
+                    TurnKind::Final => "final",
+                    TurnKind::Invalid => "invalid",
+                }
+                .into(),
+                name: turn.name.clone(),
+                args: turn.args.clone(),
+                observation: String::new(),
+                ok: true,
+                seconds: 0.0,
+                original: String::new(),
+            };
             if turn.kind == TurnKind::Final {
                 step.observation = turn.text.clone();
                 step.seconds = ts.elapsed().as_secs_f64();
@@ -264,9 +328,16 @@ impl Inner {
             step.seconds = ts.elapsed().as_secs_f64();
             let obs_short: String = step.observation.chars().take(200).collect();
             self.emit(json!({"type": "step", "step": i, "kind": step.kind, "name": step.name, "ok": step.ok, "observation": obs_short}));
-            let assistant = if turn.kind != TurnKind::Invalid { raw.clone() } else { raw.chars().take(300).collect() };
+            let assistant = if turn.kind != TurnKind::Invalid {
+                raw.clone()
+            } else {
+                raw.chars().take(300).collect()
+            };
             turns.push(Msg::new("assistant", &assistant));
-            turns.push(Msg::new("user", &observation(&step.observation, step.ok, self.cfg.obs_chars)));
+            turns.push(Msg::new(
+                "user",
+                &observation(&step.observation, step.ok, self.cfg.obs_chars),
+            ));
             steps.push(step);
             if bad_in_a_row >= self.cfg.max_errors {
                 status = "error".into();
@@ -277,7 +348,17 @@ impl Inner {
                 break;
             }
         }
-        let res = RunResult { id: new_id(), task, system, final_text, status: status.clone(), steps, seconds: t0.elapsed().as_secs_f64(), brain: brain_name, history: hist };
+        let res = RunResult {
+            id: new_id(),
+            task,
+            system,
+            final_text,
+            status: status.clone(),
+            steps,
+            seconds: t0.elapsed().as_secs_f64(),
+            brain: brain_name,
+            history: hist,
+        };
         self.log(&res);
         self.emit(json!({"type": "end", "status": status}));
         res
@@ -290,7 +371,11 @@ impl Inner {
             step.observation = format!("refused: no such tool {name}");
             return;
         };
-        let key = format!("{}{}", name, serde_json::to_string(&sort_value(args)).unwrap_or_default());
+        let key = format!(
+            "{}{}",
+            name,
+            serde_json::to_string(&sort_value(args)).unwrap_or_default()
+        );
         let count = seen.entry(key).or_insert(0);
         *count += 1;
         if *count > self.cfg.max_repeats {
@@ -326,7 +411,10 @@ impl Inner {
             return;
         }
         let (y, mo, d, h, mi, s) = civil(crate::util::now_secs().floor() as i64);
-        let path = dir.join(format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-{}.json", res.id));
+        let path = dir.join(format!(
+            "{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-{}.json",
+            res.id
+        ));
         let _ = dreams_core::fsx::write_json(&path, &res.to_json(), true); // a full disk must not break the answer
     }
 }
@@ -350,12 +438,27 @@ mod tests {
         d
     }
 
-    fn make(name: &str, brain: Box<dyn Brain>, policy: Policy, cfg: AgentConfig) -> (Agent, PathBuf) {
+    fn make(
+        name: &str,
+        brain: Box<dyn Brain>,
+        policy: Policy,
+        cfg: AgentConfig,
+    ) -> (Agent, PathBuf) {
         let d = tmpdir(name);
         let mem = Arc::new(Memory::new(&d.join("mem")));
-        let ctx = Arc::new(ToolContext::new(&d.join("files"), mem, policy.clone(), &[] as &[PathBuf]).unwrap());
+        let ctx = Arc::new(
+            ToolContext::new(&d.join("files"), mem, policy.clone(), &[] as &[PathBuf]).unwrap(),
+        );
         let tools = default_tools(&ctx);
-        let agent = Agent::new(brain, tools, policy, Some(ctx), cfg, None, Some(d.join("runs")));
+        let agent = Agent::new(
+            brain,
+            tools,
+            policy,
+            Some(ctx),
+            cfg,
+            None,
+            Some(d.join("runs")),
+        );
         (agent, d)
     }
 
@@ -365,20 +468,39 @@ mod tests {
 
     #[test]
     fn router_answers_arithmetic_end_to_end() {
-        let (a, d) = make("router", Box::new(RouterBrain::new()), Policy::default(), AgentConfig::default());
+        let (a, d) = make(
+            "router",
+            Box::new(RouterBrain::new()),
+            Policy::default(),
+            AgentConfig::default(),
+        );
         let r = a.run("what is 17*23?", &[]);
         assert!(r.ok(), "{:?}", r.status);
         assert_eq!(r.final_text.as_deref(), Some("391"));
         assert_eq!(r.steps.iter().filter(|s| s.kind == "call").count(), 1);
-        assert!(std::fs::read_dir(d.join("runs")).unwrap().count() == 1, "the run is recorded");
+        assert!(
+            std::fs::read_dir(d.join("runs")).unwrap().count() == 1,
+            "the run is recorded"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn ungranted_tools_are_hidden_and_refused_even_if_a_brain_ignores_the_prompt() {
-        let brain = ScriptedBrain::new(vec![call("write_file", json!({"path": "x.txt", "content": "hi"})), "FINAL: gave up".to_string()]);
-        let (a, d) = make("refuse", Box::new(brain), Policy::with_grants(&[]), AgentConfig::default());
-        assert!(a.tools().get("write_file").is_none(), "an ungranted tool must not even be shown");
+        let brain = ScriptedBrain::new(vec![
+            call("write_file", json!({"path": "x.txt", "content": "hi"})),
+            "FINAL: gave up".to_string(),
+        ]);
+        let (a, d) = make(
+            "refuse",
+            Box::new(brain),
+            Policy::with_grants(&[]),
+            AgentConfig::default(),
+        );
+        assert!(
+            a.tools().get("write_file").is_none(),
+            "an ungranted tool must not even be shown"
+        );
         let r = a.run("write something", &[]);
         assert_eq!(r.steps[0].kind, "invalid"); // not in the visible registry, so it does not even parse as a call
         assert!(!d.join("files/x.txt").exists());
@@ -389,14 +511,23 @@ mod tests {
     fn approval_callback_decides_per_call() {
         let mut pol = Policy::with_grants(&[]);
         pol.approve = Some(Arc::new(|name, _, _| name == "write_file"));
-        let brain = ScriptedBrain::new(vec![call("write_file", json!({"path": "ok.txt", "content": "hi"})), "FINAL: done".to_string()]);
+        let brain = ScriptedBrain::new(vec![
+            call("write_file", json!({"path": "ok.txt", "content": "hi"})),
+            "FINAL: done".to_string(),
+        ]);
         let (a, d) = make("approve", Box::new(brain), pol, AgentConfig::default());
         let r = a.run("write it", &[]);
         assert!(r.ok());
-        assert_eq!(std::fs::read_to_string(d.join("files/ok.txt")).unwrap(), "hi");
+        assert_eq!(
+            std::fs::read_to_string(d.join("files/ok.txt")).unwrap(),
+            "hi"
+        );
         let mut deny = Policy::with_grants(&[]);
         deny.approve = Some(Arc::new(|_, _, _| false));
-        let brain = ScriptedBrain::new(vec![call("write_file", json!({"path": "no.txt", "content": "hi"})), "FINAL: ok".to_string()]);
+        let brain = ScriptedBrain::new(vec![
+            call("write_file", json!({"path": "no.txt", "content": "hi"})),
+            "FINAL: ok".to_string(),
+        ]);
         let (a2, d2) = make("deny", Box::new(brain), deny, AgentConfig::default());
         let r2 = a2.run("write it", &[]);
         assert_eq!(r2.steps[0].kind, "refused");
@@ -409,21 +540,52 @@ mod tests {
     #[test]
     fn budgets_repeats_and_malformed_turns_are_bounded() {
         // a brain that never answers: stopped by max_steps
-        let spin: Vec<String> = (0..20).map(|i| call("calc", json!({"expression": format!("{i}+1")}))).collect();
-        let (a, d) = make("steps", Box::new(ScriptedBrain::new(spin)), Policy::default(), AgentConfig { max_steps: 3, ..AgentConfig::default() });
+        let spin: Vec<String> = (0..20)
+            .map(|i| call("calc", json!({"expression": format!("{i}+1")})))
+            .collect();
+        let (a, d) = make(
+            "steps",
+            Box::new(ScriptedBrain::new(spin)),
+            Policy::default(),
+            AgentConfig {
+                max_steps: 3,
+                ..AgentConfig::default()
+            },
+        );
         let r = a.run("loop", &[]);
         assert_eq!((r.status.as_str(), r.steps.len()), ("max_steps", 3));
         // the same call again and again: refused, then the run stops with `loop`
-        let same: Vec<String> = (0..10).map(|_| call("calc", json!({"expression": "1+1"}))).collect();
-        let (a2, d2) = make("repeat", Box::new(ScriptedBrain::new(same)), Policy::default(), AgentConfig { max_steps: 10, max_repeats: 2, ..AgentConfig::default() });
+        let same: Vec<String> = (0..10)
+            .map(|_| call("calc", json!({"expression": "1+1"})))
+            .collect();
+        let (a2, d2) = make(
+            "repeat",
+            Box::new(ScriptedBrain::new(same)),
+            Policy::default(),
+            AgentConfig {
+                max_steps: 10,
+                max_repeats: 2,
+                ..AgentConfig::default()
+            },
+        );
         let r2 = a2.run("loop", &[]);
         assert_eq!(r2.status, "loop");
         assert!(r2.steps.iter().any(|s| s.kind == "repeat"));
         // garbage five times in a row
-        let (a3, d3) = make("garbage", Box::new(ScriptedBrain::new(vec!["blah"; 10])), Policy::default(), AgentConfig::default());
+        let (a3, d3) = make(
+            "garbage",
+            Box::new(ScriptedBrain::new(vec!["blah"; 10])),
+            Policy::default(),
+            AgentConfig::default(),
+        );
         assert_eq!(a3.run("x", &[]).status, "error");
         // a brain that fails
-        let (a4, d4) = make("fail", Box::new(ScriptedBrain::new(Vec::<String>::new())), Policy::default(), AgentConfig::default());
+        let (a4, d4) = make(
+            "fail",
+            Box::new(ScriptedBrain::new(Vec::<String>::new())),
+            Policy::default(),
+            AgentConfig::default(),
+        );
         let r4 = a4.run("x", &[]);
         assert_eq!(r4.status, "error");
         assert!(r4.steps[0].observation.contains("the brain failed"));
@@ -439,7 +601,12 @@ mod tests {
             "{\"tool\":\"read_file\",\"args\":{\"path\":\"a\",\"lines\":99999}}".to_string(),
             "FINAL: ok".to_string(),
         ]);
-        let (a, d) = make("validate", Box::new(brain), Policy::default(), AgentConfig::default());
+        let (a, d) = make(
+            "validate",
+            Box::new(brain),
+            Policy::default(),
+            AgentConfig::default(),
+        );
         let r = a.run("read", &[]);
         assert!(!r.steps[0].ok && r.steps[0].observation.contains("no such file"));
         assert_eq!(r.steps[1].kind, "invalid");
@@ -450,10 +617,24 @@ mod tests {
 
     #[test]
     fn a_helper_agent_is_smaller_and_cannot_delegate_further() {
-        let brain = ScriptedBrain::new(vec![call("delegate", json!({"task": "what is 2+2?"})), "FINAL: 4".to_string(), "FINAL: parent saw a helper answer".to_string()]);
-        let (a, d) = make("delegate", Box::new(brain), Policy::default(), AgentConfig::default());
+        let brain = ScriptedBrain::new(vec![
+            call("delegate", json!({"task": "what is 2+2?"})),
+            "FINAL: 4".to_string(),
+            "FINAL: parent saw a helper answer".to_string(),
+        ]);
+        let (a, d) = make(
+            "delegate",
+            Box::new(brain),
+            Policy::default(),
+            AgentConfig::default(),
+        );
         let r = a.run("ask a helper", &[]);
-        assert!(r.ok(), "{:?} {:?}", r.status, r.steps.iter().map(|s| &s.observation).collect::<Vec<_>>());
+        assert!(
+            r.ok(),
+            "{:?} {:?}",
+            r.status,
+            r.steps.iter().map(|s| &s.observation).collect::<Vec<_>>()
+        );
         assert_eq!(r.steps[0].observation, "4");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -462,12 +643,23 @@ mod tests {
     fn visible_tools_follow_the_policy() {
         let d = tmpdir("visible");
         let mem = Arc::new(Memory::new(&d.join("mem")));
-        let ctx = Arc::new(ToolContext::new(&d.join("files"), mem, Policy::default(), &[] as &[PathBuf]).unwrap());
+        let ctx = Arc::new(
+            ToolContext::new(&d.join("files"), mem, Policy::default(), &[] as &[PathBuf]).unwrap(),
+        );
         let all = default_tools(&ctx);
         let default_names = visible_tools(&all, &Policy::default()).names();
-        assert!(default_names.contains(&"calc".to_string()) && default_names.contains(&"fetch_url".to_string()) && default_names.contains(&"write_file".to_string()) && !default_names.contains(&"python".to_string()));
+        assert!(
+            default_names.contains(&"calc".to_string())
+                && default_names.contains(&"fetch_url".to_string())
+                && default_names.contains(&"write_file".to_string())
+                && !default_names.contains(&"python".to_string())
+        );
         let limited = visible_tools(&all, &Policy::with_grants(&[])).names();
-        assert!(limited.contains(&"calc".to_string()) && !limited.contains(&"fetch_url".to_string()) && !limited.contains(&"write_file".to_string()));
+        assert!(
+            limited.contains(&"calc".to_string())
+                && !limited.contains(&"fetch_url".to_string())
+                && !limited.contains(&"write_file".to_string())
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

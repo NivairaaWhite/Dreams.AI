@@ -38,3 +38,8 @@
    turboquant K2 V2 mse       0.90103   40                 12.8x
    values only, 4 bit         0.99469   292                1.8x
    values only, 3 bit         0.98221   284                1.8x
+
+## Phase 2.3 Rejected: 4-row single-pass matmul_tile with split_at_mut
+- Baseline `matmul_tile` (separate `iter_mut().zip(brow)` loops): `34.51 GFLOPS` (`train_tok_per_s: 739.33`)
+- 4-row single-pass `split_at_mut` loop: `23.68 GFLOPS` (`train_tok_per_s: 730.80`)
+- Decision: Reverted `crates/dreams-core/src/tensor.rs` (4 separate `.zip()` loops vectorize better under LLVM).

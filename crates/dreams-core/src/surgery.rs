@@ -95,14 +95,22 @@ pub fn inspect_weights(model: &Model) -> WeightReport {
     WeightReport {
         total_params,
         total_zeros,
-        overall_sparsity: if total_params > 0 { total_zeros as f64 / total_params as f64 } else { 0.0 },
+        overall_sparsity: if total_params > 0 {
+            total_zeros as f64 / total_params as f64
+        } else {
+            0.0
+        },
         cfg: model.cfg.clone(),
         tensors,
     }
 }
 
 /// Magnitude-prune weights below `threshold`. If `filter` is None, norm layers (`*.n1`, `*.n2`, `nf`) are skipped unless `filter` explicitly matches.
-pub fn prune_weights(model: &mut Model, threshold: f32, filter: Option<&str>) -> Result<PruneReport> {
+pub fn prune_weights(
+    model: &mut Model,
+    threshold: f32,
+    filter: Option<&str>,
+) -> Result<PruneReport> {
     if threshold < 0.0 || !threshold.is_finite() {
         bail!("prune threshold must be a finite non-negative number (got {threshold})");
     }
@@ -160,7 +168,13 @@ pub fn scale_tensors(model: &mut Model, pattern: &str, factor: f32) -> Result<us
 }
 
 /// Zero or fill a specific slice `[start..end)` (or entire tensor when `end` is None) in an exact tensor `name`.
-pub fn set_tensor_values(model: &mut Model, name: &str, value: f32, start: usize, end: Option<usize>) -> Result<usize> {
+pub fn set_tensor_values(
+    model: &mut Model,
+    name: &str,
+    value: f32,
+    start: usize,
+    end: Option<usize>,
+) -> Result<usize> {
     if !value.is_finite() {
         bail!("value must be finite");
     }
@@ -210,7 +224,12 @@ pub fn edit_config(
         model.cfg.rope_scale_factor = sf;
     }
     let scale = RopeScale::from_config(&model.cfg.rope_scale_type, model.cfg.rope_scale_factor);
-    model.rope = Rope::new_scaled(model.cfg.ctx, model.cfg.head_dim(), model.cfg.rope_theta, scale);
+    model.rope = Rope::new_scaled(
+        model.cfg.head_dim(),
+        model.cfg.ctx + 1,
+        model.cfg.rope_theta,
+        scale,
+    );
     Ok(())
 }
 
@@ -245,5 +264,18 @@ mod tests {
         assert_eq!(m.cfg.ctx, 64);
         assert_eq!(m.cfg.rope_scale_type, "ntk");
         assert!((m.cfg.rope_scale_factor - 2.0).abs() < 1e-6);
+        assert_eq!(m.rope.len, 65);
+        assert_eq!(m.rope.half * 2, m.cfg.head_dim());
+        let batch = crate::model::Batch {
+            b: 1,
+            t: 4,
+            ids: vec![1, 2, 3, 4],
+            tgt: vec![2, 3, 4, 5],
+            w: vec![1.0; 4],
+            pos: vec![0, 1, 2, 3],
+            seg: vec![1; 4],
+        };
+        let (loss, _) = m.eval_nll(&batch).unwrap();
+        assert!(loss.is_finite());
     }
 }

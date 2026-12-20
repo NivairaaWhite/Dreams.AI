@@ -64,7 +64,8 @@ pub fn parse_wav_16k_mono(data: &[u8]) -> Result<Vec<f32>> {
             .map(|fr| {
                 fr.chunks_exact(3)
                     .map(|b| {
-                        let v = ((b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i8 as i32) << 16)) as f32;
+                        let v = ((b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i8 as i32) << 16))
+                            as f32;
                         v / 8_388_608.0
                     })
                     .sum::<f32>()

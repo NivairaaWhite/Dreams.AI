@@ -27,28 +27,45 @@ pub fn doctor(workspace: &Path, budget_root: &Path, max_bytes: u64) -> Vec<Docto
     findings.push(DoctorFinding {
         check: "data".into(),
         ok: has_data,
-        detail: if has_data { format!("{} bytes in {}", dir_bytes(&data_dir), data_dir.display()) } else { "no training data yet".into() },
+        detail: if has_data {
+            format!("{} bytes in {}", dir_bytes(&data_dir), data_dir.display())
+        } else {
+            "no training data yet".into()
+        },
     });
 
     let tok_ok = workspace.join("models").join("tokenizer.json").is_file();
     findings.push(DoctorFinding {
         check: "tokenizer".into(),
         ok: tok_ok,
-        detail: if tok_ok { "tokenizer.json present".into() } else { "not trained yet".into() },
+        detail: if tok_ok {
+            "tokenizer.json present".into()
+        } else {
+            "not trained yet".into()
+        },
     });
 
     let cur_ok = workspace.join("models").join("current.json").is_file();
     findings.push(DoctorFinding {
         check: "live_model".into(),
         ok: cur_ok,
-        detail: if cur_ok { "models/current.json present".into() } else { "no live model yet".into() },
+        detail: if cur_ok {
+            "models/current.json present".into()
+        } else {
+            "no live model yet".into()
+        },
     });
 
     let used = dir_bytes(budget_root);
     findings.push(DoctorFinding {
         check: "storage_budget".into(),
         ok: used <= max_bytes,
-        detail: format!("{:.2} MB / {:.2} MB used in {}", used as f64 / 1048576.0, max_bytes as f64 / 1048576.0, budget_root.display()),
+        detail: format!(
+            "{:.2} MB / {:.2} MB used in {}",
+            used as f64 / 1048576.0,
+            max_bytes as f64 / 1048576.0,
+            budget_root.display()
+        ),
     });
 
     let cactus = CactusRuntime::open().status_json();
@@ -85,7 +102,7 @@ impl MetaOptimizer {
 
     pub fn observe(&mut self, mut g: Genome, val_loss: f64) -> bool {
         g.score = val_loss;
-        let improved = self.best_val_loss.map_or(true, |b| val_loss < b - 1e-4);
+        let improved = self.best_val_loss.is_none_or(|b| val_loss < b - 1e-4);
         if improved {
             self.best_val_loss = Some(val_loss);
             self.plateau_evals = 0;
@@ -95,7 +112,11 @@ impl MetaOptimizer {
         g.sigma = sigma_update(g.sigma, improved);
         self.pool.push(g);
         if self.pool.len() > 16 {
-            self.pool.sort_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(std::cmp::Ordering::Equal));
+            self.pool.sort_by(|a, b| {
+                a.score
+                    .partial_cmp(&b.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             self.pool.truncate(16);
         }
         improved
@@ -105,7 +126,10 @@ impl MetaOptimizer {
 pub fn write_html_report(workspace: &Path, title: &str, metrics: &[(usize, f64)]) -> Result<Value> {
     let mut rows = String::new();
     for (step, loss) in metrics {
-        rows.push_str(&format!("<tr><td>{step}</td><td>{loss:.5}</td><td>{:.4}</td></tr>\n", nll_to_bits(*loss)));
+        rows.push_str(&format!(
+            "<tr><td>{step}</td><td>{loss:.5}</td><td>{:.4}</td></tr>\n",
+            nll_to_bits(*loss)
+        ));
     }
     let html = format!(
         "<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>\
